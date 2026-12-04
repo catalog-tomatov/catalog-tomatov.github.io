@@ -1728,6 +1728,10 @@ ${product.available === true ? "" : '<div class="badge-stock">Нет в нали
       const cartQty = getCartQuantity(product.id);
       addToCart(product, cartQty > 0 ? 1 : qty);
       vibrate(15);
+      if (hasDesktopSearchQuery()) {
+        searchInput.focus({ preventScroll: true });
+        searchInput.select();
+      }
     });
 
     /* POPUP */
@@ -4381,6 +4385,11 @@ const resetCatalogFilters = document.getElementById("resetCatalogFilters");
 
 let searchFrame = 0;
 
+function hasDesktopSearchQuery() {
+  return window.matchMedia("(hover: hover) and (pointer: fine)").matches &&
+    Boolean(searchInput.value.trim());
+}
+
 function applyProductSearch() {
   searchFrame = 0;
 
@@ -4436,6 +4445,20 @@ function applyProductSearch() {
 searchInput.addEventListener("input", () => {
   if (searchFrame) cancelAnimationFrame(searchFrame);
   searchFrame = requestAnimationFrame(applyProductSearch);
+});
+
+searchInput.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || event.repeat || event.isComposing || !hasDesktopSearchQuery()) return;
+  event.preventDefault();
+
+  if (searchFrame) cancelAnimationFrame(searchFrame);
+  applyProductSearch();
+  const visibleCards = Array.from(document.querySelectorAll(".product"))
+    .filter((card) => card.style.display !== "none");
+  if (visibleCards.length !== 1 || !visibleCards[0].getClientRects().length) return;
+
+  const addButton = visibleCards[0].querySelector(".add-btn");
+  if (addButton && !addButton.disabled) addButton.click();
 });
 
 document.querySelectorAll(".quick-filter").forEach((button) => {
@@ -4940,7 +4963,7 @@ if (pendingSheetData) {
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register("./sw.js?v=136");
+    navigator.serviceWorker.register("./sw.js?v=137");
   });
 }
 
