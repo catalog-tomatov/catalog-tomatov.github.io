@@ -1,18 +1,18 @@
-const SHELL_CACHE = "catalog-shell-v172";
+const SHELL_CACHE = "catalog-shell-v173";
 const IMAGE_CACHE = "catalog-images-v5";
 const BADGE_COUNTER_URL = "./__catalog_badge_counter__";
 const SHELL_FILES = [
   "./",
   "./index.html",
   "./style.css?v=85",
-  "./script.js?v=105",
+  "./script.js?v=106",
   "./tomato-picker.css?v=3",
   "./tomato-traits-2627.js?v=2",
   "./tomato-picker.js?v=3",
-  "./chat.js?v=20261128-button1",
+  "./chat.js?v=20261210-deletion2",
   "./firebase-config.js?v=1",
   "./firebase-client.js?v=20261012-sync20",
-  "./order-status-client.js?v=20261003-status3",
+  "./order-status-client.js?v=20261210-deletion2",
   "./manifest.json",
   "./chat-icon.png",
   "./max-icon.png",

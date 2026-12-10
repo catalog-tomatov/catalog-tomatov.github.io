@@ -185,6 +185,12 @@ const CHAT_PAYMENT = {
     if (!bridge || !state.config?.seasonId || !access?.chatToken) return false;
 
     const key = orderKey(order.orderId);
+    const version = state.orderResetVersions.get(key) || 0;
+    const connectionSeason = state.config.seasonId;
+    const isCurrent = () => Boolean(findSavedOrder(order.orderId))
+      && state.config?.seasonId === connectionSeason
+      && (state.orderResetVersions.get(key) || 0) === version;
+    if (!isCurrent()) return false;
     if (state.realtimeSubscriptions.has(key)) return true;
     const pendingConnection = state.realtimeConnections.get(key);
     if (pendingConnection) return pendingConnection;
@@ -200,12 +206,15 @@ const CHAT_PAYMENT = {
       chatToken: access.chatToken,
     });
 
+    if (!isCurrent()) return false;
     const context = await bridge.ready();
+    if (!isCurrent()) return false;
     const firebaseUid = String(linkResult?.uid || context?.user?.uid || "");
     const linkedSeasonId = String(linkResult?.seasonId || state.config.seasonId || "");
 
     if (firebaseUid) {
       access = await putAccess(order.orderId, { firebaseUid });
+      if (!isCurrent()) return false;
       if (
         state.current
         && normalizeOrderId(state.current.order?.orderId) === normalizeOrderId(order.orderId)
@@ -220,6 +229,7 @@ const CHAT_PAYMENT = {
       orderId: order.orderId,
       viewer: "client",
       onData: (incoming) => {
+        if (!isCurrent()) return;
         const normalized = normalizeOrderId(order.orderId);
         const currentMemory =
           state.current && normalizeOrderId(state.current.order?.orderId) === normalized
@@ -272,6 +282,7 @@ const CHAT_PAYMENT = {
         }
       },
       onError: (error) => {
+        if (!isCurrent()) { try { unsubscribe(); } catch {} return; }
         console.warn("Realtime-обновление чата отложено", error);
         state.realtimeReady.delete(key);
         const currentUnsubscribe = state.realtimeSubscriptions.get(key);
@@ -302,6 +313,7 @@ const CHAT_PAYMENT = {
         }
       },
     });
+    if (!isCurrent()) { try { unsubscribe(); } catch {} return false; }
     state.realtimeSubscriptions.set(key, unsubscribe);
     return true;
     })();
@@ -775,7 +787,7 @@ const dbDelete = (store, key) =>
     const key = orderKey(normalized);
     const version = state.orderResetVersions?.get(key) || 0;
     await state.orderResetPromises?.get(key);
-    if (version !== (state.orderResetVersions?.get(key) || 0)) return false;
+    if (version !== (state.orderResetVersions?.get(key) || 0) || !findSavedOrder(normalized)) return false;
     const currentEntry = state.chatCache.get(key) || {};
     state.chatCache.set(key, {
       ...currentEntry,
@@ -1628,28 +1640,75 @@ async function removeOutboxRequest(
     return true;
   }
 
-  async function forgetDeletedSavedOrder(order) {
+  // Only callers with an explicit, current, authoritative deletion may enter.
+  // The generation/reset check belongs to the event or the in-flight request.
+  async function forgetDeletedSavedOrder(order, seasonId = state.config?.seasonId) {
     const orderId = normalizeOrderId(order?.orderId);
-    if (!orderId) return;
-    const key = orderKey(orderId);
-    globalThis.window?.tomatoOrderStatus?.close(state.config?.seasonId || "", orderId);
-    state.orderStatusSourceVersions?.delete(key);
-    savedOrders = savedOrders.filter((item) => normalizeOrderId(item.orderId) !== orderId);
-    persistSavedOrders();
-    state.realtimeSubscriptions.get(key)?.();
-    state.realtimeSubscriptions.delete(key);
-    state.realtimeConnections.delete(key);
-    state.realtimeReady.delete(key);
-    state.accessVerification.delete(key);
-    state.access.delete(key);
-    state.chatCache.delete(key);
-    state.summaries.delete(orderId);
-    state.authoritativeOrders.delete(orderId);
-    state.authoritativeOrderVersions.delete(orderId);
-    state.firestoreStatusSignals.delete(orderId);
-    state.firestoreStatusVersions.delete(orderId);
-    if (normalizeOrderId(state.current?.order?.orderId) === orderId) closeOrderChat();
-    await Promise.all([dbDelete("access", key), dbDelete("chats", key)]).catch(() => {});
+    if (!orderId || !seasonId || seasonId !== state.config?.seasonId ||
+        (order.seasonId && String(order.seasonId) !== String(seasonId)) ||
+        findSavedOrder(orderId) !== order) return false;
+    const key = orderKey(orderId, seasonId);
+    const next = savedOrders.filter(item => item !== order);
+    // Persist first: a storage failure is not a successful deletion.
+    localStorage.setItem(SAVED_ORDERS_KEY, JSON.stringify(next.slice(0, SAVED_ORDERS_LIMIT)));
+    savedOrders = next;
+    state.orderResetVersions.set(key, (state.orderResetVersions.get(key) || 0) + 1);
+    try { state.realtimeSubscriptions.get(key)?.(); } catch { /* best effort */ }
+    try { window.tomatoOrderStatus?.close(seasonId, orderId); } catch { /* best effort */ }
+    ["access", "chatCache", "realtimeSubscriptions", "realtimeConnections", "realtimeReady",
+      "realtimeRelinking", "accessVerification", "draftAccessPrimed", "createPromises",
+      "orderStatusSourceVersions", "chatHistoryCheckedAt"].forEach(name => state[name]?.delete(key));
+    ["summaries", "authoritativeOrders", "authoritativeOrderVersions", "firestoreStatusSignals",
+      "firestoreStatusVersions", "readStates", "pushPendingAccess"].forEach(name => state[name]?.delete(orderId));
+    [state.pushSyncSuccessAt, state.pushSyncDeniedAt].forEach(entries => {
+      for (const pushKey of entries.keys()) if (pushKey.startsWith(`${orderId}:`)) entries.delete(pushKey);
+    });
+    // Stop callbacks and clear cached access/history only for this order.
+    const reset = Promise.allSettled([dbDelete("access", key), dbDelete("chats", key)]);
+    state.orderResetPromises.set(key, reset);
+    if (normalizeOrderId(state.current?.order?.orderId) === orderId) closeOrderChat(false);
+    if (normalizeOrderId(state.shareOrderId) === orderId) {
+      state.shareOrderId = "";
+      if (elements.shareModal) hideOverlay(elements.shareModal);
+    }
+    window.closeDeletedSavedOrderCard_?.(orderId);
+    renderSavedOrdersSummary();
+    if (document.getElementById("savedOrdersModal")?.style.display === "flex") renderSavedOrdersList();
+    updateAppBadge();
+    await reset;
+    if (state.orderResetPromises.get(key) === reset) state.orderResetPromises.delete(key);
+    return true;
+  }
+
+  function savedDeletionIdentity(order) {
+    return JSON.stringify([order?.seasonId || "", order?.phone || "", order?.createdAt || "",
+      order?.submissionId || "", latestSubmissionId(order)]);
+  }
+
+  function deletionVersions(orderId, key) {
+    return JSON.stringify([state.orderResetVersions.get(key) || 0,
+      state.orderStatusSourceVersions.get(key) || 0,
+      state.authoritativeOrderVersions.get(orderId) || 0,
+      state.firestoreStatusVersions.get(orderId) || 0]);
+  }
+
+  // A Sheets response can contain successes and failures for different orders.
+  // An unrelated realtime callback must not discard a confirmed missing order.
+  // Conversely, never delete after that order has changed or on an ambiguous reply.
+  async function applyConfirmedMissingOrders(result, requested, seasonId) {
+    if (result?.success !== true || !seasonId || String(result.seasonId) !== String(seasonId) ||
+        state.config?.seasonId !== seasonId || !Array.isArray(result.summaries) ||
+        !Array.isArray(result.summaryFailures)) return;
+    for (const [id, guard] of requested) {
+      const failures = result.summaryFailures.filter(f => normalizeOrderId(f?.orderId) === id);
+      if (failures.length !== 1 || failures[0].code !== "ORDER_NOT_FOUND" ||
+          result.summaries.some(item => normalizeOrderId(item?.order?.orderId) === id ||
+            normalizeOrderId(item?.summary?.orderId) === id)) continue;
+      const order = findSavedOrder(id);
+      if (!order || order !== guard.order || savedDeletionIdentity(order) !== guard.identity ||
+          deletionVersions(id, orderKey(id, seasonId)) !== guard.versions) continue;
+      await forgetDeletedSavedOrder(order, seasonId);
+    }
   }
 
   async function preserveOrMarkUnavailableSummary(order, forceUnavailable = false) {
@@ -1696,6 +1755,8 @@ async function removeOutboxRequest(
       return;
     }
     const entries = [];
+    const requestSeason = state.config.seasonId;
+    const requestedDeletionGuards = new Map();
     const requestedIdentities = new Map();
     const requestedAccessVersions = new Map();
     const savedIdentity = (order) => JSON.stringify([order?.submissionId || "", order?.createdAt || "", order?.phone || ""]);
@@ -1704,6 +1765,12 @@ async function removeOutboxRequest(
       const access = await getAccess(order.orderId);
       requestedAccessVersions.set(normalizeOrderId(order.orderId),
         state.orderResetVersions?.get(orderKey(order.orderId)) || 0);
+      const requestedId = normalizeOrderId(order.orderId);
+      if (requestedId && findSavedOrder(requestedId) === order &&
+          (!order.seasonId || String(order.seasonId) === String(requestSeason))) {
+        requestedDeletionGuards.set(requestedId, { order, identity: savedDeletionIdentity(order),
+          versions: deletionVersions(requestedId, orderKey(requestedId, requestSeason)) });
+      }
       entries.push({
         orderId: order.orderId,
         phone: order.phone,
@@ -1714,7 +1781,11 @@ async function removeOutboxRequest(
 
     try {
       const result = await apiPost({ action: "chat_summaries", orders: entries, orderFactsOnly: true }, 30000);
-      if (refreshSequence !== state.summaryRefreshSequence) return;
+      // Handle explicit per-order deletions even if another order updated the
+      // global summary sequence. Each deletion has its own identity/version guard.
+      await applyConfirmedMissingOrders(result, requestedDeletionGuards, requestSeason);
+      if (refreshSequence !== state.summaryRefreshSequence ||
+          state.config?.seasonId !== requestSeason || String(result.seasonId) !== String(requestSeason)) return;
       const returnedSummaries = Array.isArray(result?.summaries) ? result.summaries : [];
       const returnedOrderIds = new Set();
       const tokenOrderIds = new Set(entries.filter((entry) => entry.chatToken)
@@ -1781,17 +1852,12 @@ async function removeOutboxRequest(
           await forgetRejectedChatAccess(order, entry?.chatToken, requestedAccessVersions.get(id));
         }
       }
-      const deletedOrderIds = new Set(summaryFailures
-        .filter((failure) => failure.code === "ORDER_NOT_FOUND")
-        .map((failure) => normalizeOrderId(failure.orderId)));
       await Promise.all(savedOrders.map((order) => {
         const id = normalizeOrderId(order.orderId);
         if (returnedOrderIds.has(id)) return null;
         if (requestedIdentities.get(id) !== savedIdentity(order)) return null;
-        // Only an explicit Sheets tombstone removes a local saved card.
-        // Contention/timeouts preserve the last confirmed status.
-        return deletedOrderIds.has(id) ? forgetDeletedSavedOrder(order)
-          : preserveOrMarkUnavailableSummary(order);
+        // Missing/contradictory/failed results not confirmed above preserve the card.
+        return preserveOrMarkUnavailableSummary(order);
       }));
     } catch (error) {
       if (refreshSequence !== state.summaryRefreshSequence) return;
@@ -1878,6 +1944,7 @@ async function removeOutboxRequest(
     const sheetVersion = Number(String(confirmedOrder.revision || "").split("|")[0]) || 0;
     state.orderStatusSourceVersions.set(key, Math.max(sheetVersion, state.orderStatusSourceVersions.get(key) || 0));
     const ownerIdentity = JSON.stringify([saved.phone, saved.createdAt, latestSubmissionId(saved)]);
+    const resetVersion = state.orderResetVersions.get(key) || 0;
     return bridge.connect({ apiUrl: chatApiUrl(), seasonId, orderId,
       phone: saved.phone, createdAt: confirmedOrder.createdAt || "",
       requestId: Array.isArray(saved.requestIds) ? saved.requestIds[0] || "" : "",
@@ -1885,13 +1952,25 @@ async function removeOutboxRequest(
       ownerIdentity,
       onData: facts => {
         const currentSaved = findSavedOrder(orderId);
-        if (!currentSaved || JSON.stringify([currentSaved.phone, currentSaved.createdAt,
+        if (!currentSaved || String(state.config?.seasonId) !== String(seasonId) ||
+          (currentSaved.seasonId && String(currentSaved.seasonId) !== String(seasonId)) ||
+          (state.orderResetVersions.get(key) || 0) !== resetVersion ||
+          JSON.stringify([currentSaved.phone, currentSaved.createdAt,
           latestSubmissionId(currentSaved)]) !== ownerIdentity) return;
         const currentPayload = state.current && normalizeOrderId(state.current.order?.orderId) === orderId
           ? state.current.payload : null;
         const cached = currentPayload || state.chatCache.get(key)?.payload;
         const cachedVersion = Number(String(cached?.order?.revision || "").split("|")[0]) || 0;
         if (facts.sourceVersion < Math.max(cachedVersion, state.orderStatusSourceVersions.get(key) || 0)) return;
+        if (facts.status === "deleted") {
+          if (facts.deleted !== true || facts.source !== "appscript_order_status") return;
+          // order-status-client already validated the authenticated viewer,
+          // generation, server snapshot and strictly increasing sourceVersion.
+          state.summaryRefreshSequence += 1;
+          void forgetDeletedSavedOrder(currentSaved, seasonId).catch(error =>
+            console.warn("Не удалось удалить локальную карточку заказа", error));
+          return;
+        }
         const previous = cached?.order;
         const activeOpenChat = currentPayload && !elements.chatModal.hidden
           && (cached.summary?.chatCreated || cached.summary?.isActive);

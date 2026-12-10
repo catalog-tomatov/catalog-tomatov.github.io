@@ -1,4 +1,4 @@
-import { initFirebase, ensureAnonymousAuth, getFirebaseUser } from "./firebase-client.js?v=20261003-sync18";
+import { initFirebase, ensureAnonymousAuth, getFirebaseUser } from "./firebase-client.js?v=20261012-sync20";
 
 const STATUS_SDK_URL = "https://www.gstatic.com/firebasejs/12.17.1/firebase-firestore.js";
 const connections = new Map();
@@ -17,7 +17,8 @@ export function validateOrderStatusDocument(data, entry) {
   if (!data || data.source !== "appscript_order_status" ||
       String(data.seasonId) !== entry.seasonId || normalizedId(data.orderId) !== normalizedId(entry.orderId) ||
       String(data.generation) !== entry.stateId ||
-      !["unpaid", "debt", "paid", "issued"].includes(data.status) ||
+      !["unpaid", "debt", "paid", "issued", "deleted"].includes(data.status) ||
+      (data.status === "deleted" && data.deleted !== true) ||
       !Number.isFinite(data.sourceVersion) || data.sourceVersion <= 0) return false;
   return ["total", "prepayment", "debt"].every(field => Number.isFinite(data[field]) && data[field] >= 0);
 }

@@ -3900,6 +3900,29 @@ async function saveRestoredOrderPng() {
   }
 }
 
+// Realtime deletion may arrive while the saved order card is open.
+window.closeDeletedSavedOrderCard_ = function (orderId) {
+  const normalized = value => String(value || "").trim().toUpperCase().replace(/^#/, "");
+  if (!savedSheetMode || sheetModal.style.display !== "flex" ||
+      normalized(lastOrderId) !== normalized(orderId)) return;
+  window.returnToOrderChatId_ = "";
+  sheetGenerationToken++;
+  savedSheetMode = false;
+  generatedFile = null;
+  sheetModal.style.display = "none";
+  document.getElementById("savedSheetActions").hidden = true;
+  document.querySelector(".sheet-buttons").style.display = "flex";
+  document.querySelector(".sheet-message").style.display = "block";
+  // Open the remaining list without a second network request.
+  if (savedOrders.length) {
+    renderSavedOrdersList();
+    const modal = document.getElementById("savedOrdersModal");
+    modal.style.display = "flex";
+    modal.setAttribute("aria-hidden", "false");
+    lockBody();
+  } else unlockBody();
+};
+
 function closeSavedOrderCard() {
   const returnToChatId = String(window.returnToOrderChatId_ || "");
   window.returnToOrderChatId_ = "";
@@ -4963,7 +4986,7 @@ if (pendingSheetData) {
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register("./sw.js?v=137");
+    navigator.serviceWorker.register("./sw.js?v=138");
   });
 }
 
