@@ -1572,6 +1572,7 @@ async function removeOutboxRequest(
     }
 
     if (!state.config.seasonClosed) {
+      void refreshOrderPresence(true);
       const summariesPromise = refreshChatSummaries();
       if (!requestedOrder) await summariesPromise;
       else void summariesPromise;
@@ -1580,6 +1581,58 @@ async function removeOutboxRequest(
         void syncChatPushSubscriptions().catch((error) => console.warn("Не удалось обновить Push-подписки", error));
       }
     }
+  }
+
+  // Independent of Firestore, chat access, history and the heavy summaries promise.
+  let presenceCheckPromise = null;
+  let presenceCheckAt = -Infinity;
+  const ORDER_PRESENCE_INTERVAL = 15000;
+
+  function refreshOrderPresence(force = false) {
+    if (document.hidden || navigator.onLine === false || !state.initialized ||
+        !state.config?.seasonId || state.config.seasonClosed || !savedOrders.length) return;
+    if (presenceCheckPromise || Date.now() - presenceCheckAt < ORDER_PRESENCE_INTERVAL) return;
+    const seasonId = String(state.config.seasonId);
+    if (!force && savedOrders.every(order => window.tomatoOrderStatus?.isHealthy(seasonId, order.orderId))) return;
+    const guards = new Map();
+    for (const order of savedOrders.slice(0, SAVED_ORDERS_LIMIT)) {
+      const id = normalizeOrderId(order.orderId);
+      if (!id || guards.has(id) || (order.seasonId && String(order.seasonId) !== seasonId)) continue;
+      guards.set(id, { order, identity: savedDeletionIdentity(order),
+        reset: state.orderResetVersions.get(orderKey(id, seasonId)) || 0 });
+    }
+    if (!guards.size) return;
+    presenceCheckAt = Date.now();
+    const work = (async () => {
+      try {
+        const result = await apiPost({ action: "order_presence_check", seasonId,
+          orderIds: [...guards.keys()] }, 12000);
+        if (result?.success !== true || result.source !== "sheets_order_presence_v1" ||
+            String(result.seasonId) !== seasonId || String(state.config?.seasonId) !== seasonId ||
+            state.config?.seasonClosed || !Array.isArray(result.results) || result.results.length !== guards.size) return;
+        const confirmed = new Map();
+        for (const item of result.results) {
+          const id = normalizeOrderId(item?.orderId);
+          if (!guards.has(id) || confirmed.has(id) || typeof item.missing !== "boolean") return;
+          confirmed.set(id, item.missing);
+        }
+        for (const [id, guard] of guards) {
+          if (confirmed.get(id) !== true) continue;
+          const current = findSavedOrder(id);
+          if (!current || current !== guard.order || savedDeletionIdentity(current) !== guard.identity ||
+              (state.orderResetVersions.get(orderKey(id, seasonId)) || 0) !== guard.reset) continue;
+          // Invalidate stale full summaries; payment-only revisions do not veto
+          // a fresh authoritative absence check for the same incarnation.
+          state.summaryRefreshSequence += 1;
+          await forgetDeletedSavedOrder(current, seasonId);
+        }
+      } catch (error) {
+        console.warn("Сверка наличия заказов временно недоступна", error);
+      }
+    })();
+    presenceCheckPromise = work;
+    void work.finally(() => { if (presenceCheckPromise === work) presenceCheckPromise = null; });
+    return work;
   }
 
   async function refreshChatSummaries() {
@@ -4662,6 +4715,7 @@ function queuedDelivery(request) {
     }
   });
   document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) void refreshOrderPresence(true);
     if (document.hidden) stopChatPolling();
     else if (state.current && !elements.chatModal.hidden) {
       activateChatPolling(true);
@@ -4681,10 +4735,13 @@ function queuedDelivery(request) {
     startChatPolling();
   });
 
+  window.addEventListener("online", () => { void refreshOrderPresence(true); });
+
   // A five-minute Sheets watchdog after server-confirmed order status.
   // Cached/missing/failed realtime retains the existing five-second fallback.
   window.setInterval(() => {
     if (document.hidden || state.config?.seasonClosed || !savedOrders.length) return;
+    void refreshOrderPresence();
     if (Date.now() - state.lastStatusSummaryAt < orderStatusGsInterval()) return;
     void refreshChatSummaries();
   }, 5000);
@@ -4694,7 +4751,10 @@ function queuedDelivery(request) {
   window.openOrderShareChooser_ = openOrderShareChooser;
   window.createInfoRestoreCard_ = createInfoRestoreCard;
   window.openOrderChat_ = openOrderChat;
-  window.refreshChatSummaries_ = refreshChatSummaries;
+  window.refreshChatSummaries_ = () => {
+    void refreshOrderPresence(true);
+    return refreshChatSummaries();
+  };
   window.initializeSubmittedOrderStatus_ = initializeSubmittedOrderStatus;
 
   void initializeOrderChatClient();

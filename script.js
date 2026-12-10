@@ -4986,7 +4986,7 @@ if (pendingSheetData) {
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register("./sw.js?v=138");
+    navigator.serviceWorker.register("./sw.js?v=139");
   });
 }
 
