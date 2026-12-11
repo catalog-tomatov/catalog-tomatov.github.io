@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 
-<html lang="ru" class="flower-catalog-preparing">
+<html lang="ru">
 
 <head>
 
@@ -8,121 +8,83 @@
 
 <meta
  name="viewport"
- content="width=device-width, initial-scale=1, viewport-fit=cover"
+ content="width=device-width, initial-scale=1"
 />
 
   <title>
-    Каталог цветов
+    Каталог семян томатов
   </title>
 
-<!-- Botanical Browser Guard: до загрузки каталога -->
-<script>
-(function () {
-  var ua = navigator.userAgent || '';
-  var standalone = navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
-  if (standalone) return;
-  var mi = /miuibrowser|mibrowser/i.test(ua);
-  var android = /Android/i.test(ua);
-  var webview = android && (/(?:^|[ (;])wv(?:[;) ]|$)/i.test(ua) || (/Version\/4\.0/i.test(ua) && /Chrome\//i.test(ua) && !/SamsungBrowser|UCBrowser|YaBrowser|OPR\/|EdgA\/|DuckDuckGo|Vivaldi|HuaweiBrowser|Firefox/i.test(ua)));
-  var inApp = /Telegram(?:[-/]|\b)|FBAN|FBAV|Instagram|VKApp|Viber|Line\/|MicroMessenger|Snapchat/i.test(ua);
-  if (!mi && !webview && !inApp) return;
-  window.__flowerBrowserBlocked = true;
-  location.replace('./browser-compat.html?v=3#' + encodeURIComponent(location.pathname + location.search + location.hash));
-})();
-</script>
+  <link rel="manifest" href="./manifest.json?v=2">
 
-
-  <script>
-  if (!window.__flowerBrowserBlocked && new URLSearchParams(location.search).get('performance') === '1') {
-    document.write('<script src="./performance-monitor.js?v=3"><\/script>');
-  }
-  </script>
-
-  <link rel="manifest" href="./manifest.json?v=20261209-farewell1">
-
-  <meta name="theme-color" content="#e8e4dc">
+  <meta name="theme-color" content="#9b1801">
 
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="Цветы">
+  <meta name="apple-mobile-web-app-title" content="Томаты">
 
   <meta name="mobile-web-app-capable" content="yes">
-  <link rel="apple-touch-icon" sizes="512x512" href="./flower/pwa-icon-512.png?v=farewell1">
-  <link rel="icon" type="image/x-icon" href="./favicon.ico?v=farewell1">
- 
+  <link rel="apple-touch-icon" href="./tomato/favicon-180.png">
 
   <link
     rel="stylesheet"
-  href="./style.css?v=20261211-smart-viewport14"
+  href="style.css?v=85"
   />
 
+<link rel="stylesheet" href="tomato-picker.css?v=3">
 
-<link rel="preload" as="image" href="./flower/tulip-mascot.png?v=farewell1" type="image/png" fetchpriority="high">
-<link rel="preload" as="image" href="./flower/info.svg?v=2" type="image/svg+xml">
+<link rel="preload" as="image" href="./tomato/tomato-breath-loader.png" type="image/png" fetchpriority="high">
+<link rel="preload" as="image" href="./tomato/tomato-idle.png" type="image/png" fetchpriority="high">
+<link rel="preload" as="image" href="./tomato/info-tag.png" type="image/png">
+<link rel="preload" as="image" href="./tomato/send-card.png" type="image/png" fetchpriority="high">
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://script.google.com">
+<link rel="preconnect" href="https://imgfy.ru" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fira+Sans:wght@400;600;700;800;900&display=swap" rel="stylesheet">
 
+<script type="module" src="./firebase-client.js?v=20261211-economy30"></script>
+<script type="module" src="./order-status-client.js?v=20261211-economy30"></script>
 
-<meta property="og:url" content="https://catalog-flowers.github.io/">
-<meta property="og:title" content="Каталог цветов — Новый сезон">
-<meta property="og:description" content="Выбирайте любимые сорта цветов и оформляйте заказ в каталоге.">
-<meta property="og:image" content="https://catalog-flowers.github.io/flower/share-preview.jpg?v=2">
-<meta property="og:image:type" content="image/jpeg">
-<meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Каталог цветов — Новый сезон">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Каталог цветов — Новый сезон">
-<meta name="twitter:description" content="Выбирайте любимые сорта цветов и оформляйте заказ в каталоге.">
-<meta name="twitter:image" content="https://catalog-flowers.github.io/flower/share-preview.jpg?v=2">
+<meta property="og:title"
+content="Каталог семян томатов">
 
+<meta property="og:description"
+content="Онлайн-заказ семян томатов. Сезон 2026–2027">
 
+<meta property="og:image"
+content="https://catalog-tomatov.github.io/tomato/preview.jpg?v=20261124">
 
-<style id="flowerPushWelcomeStyle">
-/* Isolated native top-layer dialog, no changes to catalogue or chat layout. */
-#flowerChatPushPrompt:not([open]) { display:none !important; }
-#flowerChatPushPrompt {
-  position:fixed; inset:0; margin:auto; box-sizing:border-box;
-  width:min(340px, calc(100% - 28px)); max-width:calc(100% - 28px);
-  max-height:calc(100% - 32px); max-height:calc(100dvh - 32px);
-  overflow:auto; overscroll-behavior:contain;
-  padding:22px 13px 15px; border:1px solid #a6b58c; border-radius:36px;
-  background:
-    radial-gradient(ellipse at 2% 2%, rgba(255,255,255,.98), transparent 40%),
-    radial-gradient(ellipse at 100% 100%, rgba(231,208,239,.76), transparent 38%),
-    radial-gradient(ellipse at 82% 69%, rgba(251,228,185,.46), transparent 55%),
-    linear-gradient(155deg,#e1e8cb 0%,#f8f6e8 44%,#e0e6cd 100%);
-  box-shadow:0 12px 30px rgba(49,58,32,.30), inset 0 0 0 4px rgba(255,255,255,.46),
-    inset 0 2px 6px rgba(255,255,255,.95), inset 0 -4px 8px rgba(144,157,113,.38);
-  color:#303c25; text-align:center; font-family:inherit;
-}
-#flowerChatPushPrompt::backdrop { background:rgba(38,45,29,.46); }
-#flowerChatPushPrompt .fpw-icon {
-  display:grid; place-items:center; width:56px; height:56px; margin:0 auto 12px;
-  border:1px solid #a6b58c; border-radius:18px;
-  color:#53683c; background:linear-gradient(145deg,#fffef0,#dce6c6 55%,#e9eedb);
-  box-shadow:inset 0 0 0 2px rgba(255,255,255,.65),inset 0 -3px 4px rgba(110,133,81,.18),0 3px 5px #495b3330;
-}
-#flowerChatPushPrompt .fpw-icon svg { width:32px; height:32px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; }
-#flowerChatPushPrompt h2 { margin:0 0 6px; color:#303c25; font-size:clamp(17px,5vw,20px); font-weight:800; line-height:1.22; overflow-wrap:anywhere; }
-#flowerChatPushPrompt .fpw-description { margin:0 0 18px; font-size:14px; color:#536149; line-height:1.4; }
-#flowerChatPushPrompt button { box-sizing:border-box; font:inherit; cursor:pointer; touch-action:manipulation; }
-#flowerChatPushEnable {
-  display:block; width:100%; min-height:50px; padding:10px 12px; border-radius:24px;
-  border:1px solid #c9c5a5; color:#303c25; font-weight:800 !important; font-size:18px !important;
-  background:linear-gradient(180deg,#fffdf5 0%,#e8e4d7 34%,#f9edda 75%,#f6f7e9 100%);
-  box-shadow:0 4px 8px rgba(65,67,44,.20),inset 0 0 0 3px rgba(255,255,255,.7),inset 0 -3px 5px #edd6aa9c;
-}
-#flowerChatPushEnable:disabled { opacity:.65; cursor:default; }
-#flowerChatPushEnable:not(:disabled):active { transform:translateY(1px); box-shadow:inset 0 1px 5px rgba(65,67,44,.22); }
-#flowerChatPushLater { display:block; margin:5px auto 0; min-height:44px; width:100%; border:0; background:transparent; color:#5f714a; font-weight:650 !important; font-size:17px !important; }
-#flowerChatPushPrompt button:focus-visible { outline:2px solid #65794b; outline-offset:3px; }
-#flowerChatPushNotice { margin:10px 5px 0; color:#855126; font-size:13px; line-height:1.35; }
-#flowerChatPushNotice[hidden] { display:none !important; }
-@media (max-width:340px) { #flowerChatPushPrompt { padding:18px 10px 10px; border-radius:28px; } #flowerChatPushPrompt .fpw-description { margin-bottom:12px; } }
-</style>
+<meta property="og:type"
+content="website">
+
+<meta property="og:url"
+content="https://catalog-tomatov.github.io">
+
+<meta name="twitter:card"
+content="summary_large_image">
+
+<link
+  rel="icon"
+  type="image/png"
+  sizes="192x192"
+  href="./tomato/favicon-192.png"
+>
+
+<link
+  rel="icon"
+  type="image/png"
+  sizes="512x512"
+  href="./tomato/favicon-512.png"
+>
+
+<link
+  rel="apple-touch-icon"
+  sizes="180x180"
+  href="./tomato/favicon-180.png"
+>
+
 
 </head>
 <body>
@@ -131,19 +93,16 @@
   <div id="loadingScreen">
 
   <img
-  id="loadingFlower"
-  class="is-breathing"
-  src="./flower/tulip-mascot.png?v=farewell1"
+  id="loadingTomato"
+  src="./tomato/tomato-breath-loader.png"
   decoding="async"
   fetchpriority="high"
   alt=""
 >
 <div class="loading-text">
-  Подготавливаем каталог…
+  Подготавливаем каталог томатов...
 </div>
 </div>
-
-  <script>window.__botanicalPreparationStart = performance.now();</script>
 
   <div class="app">
 
@@ -154,26 +113,24 @@
 
   <div class="logo">
 
-    <div class="logo-flower-wrap">
+    <div class="logo-tomato-wrap">
 
-      <picture style="display: contents;">
-        <source media="(prefers-reduced-motion: reduce)" srcset="./flower/tulip-mascot.png?v=farewell1">
-        <source type="image/webp" srcset="./flower/tulip-opal.webp?v=farewell1">
       <img
-        src="./flower/tulip-mascot.png?v=farewell1"
-        class="logo-flower"
-        id="logoFlower"
+        src="./tomato/tomato-idle.png"
+        class="logo-tomato"
+        id="logoTomato"
         width="46"
         height="46"
         decoding="sync"
         fetchpriority="high"
         alt=""
       />
-      </picture>
+
+      <div id="tomatoHearts"></div>
 
     </div>
 
-    <span class="flower-logo-title">КАТАЛОГ ЦВЕТОВ</span>
+    КАТАЛОГ ТОМАТОВ
 
   </div>
 <div class="cart-card">
@@ -182,7 +139,7 @@
     <div>
 
       <div id="cartCount">
-        0 шт.
+        0 пак.
       </div>
 
       <div id="cartPrice">
@@ -205,9 +162,9 @@
 
     <svg
       class="search-icon"
-      width="26"
-      height="26"
-      viewBox="0 0 26 26"
+      width="22"
+      height="22"
+      viewBox="0 0 24 24"
       aria-hidden="true"
       focusable="false"
     >
@@ -229,34 +186,24 @@
     ></button>
   </div>
 
-  <button
-    type="button"
+  <img
+    src="./tomato/info-tag.png"
     id="infoToggle"
     class="info-tag"
-    aria-label="Важная информация"
-    aria-haspopup="dialog"
+    width="69"
+    height="40"
+    alt="Важная информация"
+    decoding="async"
   >
-    <span class="info-lens" aria-hidden="true">
-      <img src="./flower/info.svg?v=2" width="48" height="48" alt="" decoding="async">
-    </span>
-  </button>
 
 
 </div>
 
-<section id="flowerFilters" class="flower-filters" aria-label="Выбор раздела">
-  <details id="flowerCategoryMenu" class="flower-category-menu">
-    <summary id="flowerCategoryToggle" class="flower-category-toggle" aria-controls="flowerCategories" aria-expanded="false">
-      <span id="flowerCategoryName">Все цветы</span>
-      <svg class="flower-menu-chevron" width="26" height="26" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-    </summary>
-    <div class="flower-category-panel">
-      <div id="flowerCategories" class="flower-category-row" aria-label="Разделы"></div>
-    </div>
-  </details>
-  <div id="flowerCategoryLabel" class="flower-category-label" aria-live="polite" hidden></div>
-  <div id="flowerSubtypes" class="flower-subtype-row" aria-label="Подвиды"></div>
-</section>
+<div class="quick-filters" id="quickFilters" aria-label="Быстрые фильтры">
+  <button type="button" class="quick-filter" data-filter="hit" aria-pressed="false">🔥 Хиты</button>
+  <button type="button" class="quick-filter" data-filter="new" aria-pressed="false">⭐ Новинки</button>
+  <button type="button" class="quick-filter" data-filter="added" aria-pressed="false">✓ Добавленные</button>
+</div>
 
 <div
   id="searchResultCount"
@@ -274,15 +221,13 @@
   class="saved-orders-banner"
   hidden
 >
-  <span class="saved-orders-banner-icon" aria-hidden="true">
-    <img src="./flower/saved-orders-icon.svg" alt="" width="38" height="38" decoding="async">
-  </span>
+  <span class="saved-orders-banner-icon" aria-hidden="true">📄</span>
   <span class="saved-orders-banner-copy">
     <span class="saved-orders-banner-title">Сохраненные заказы</span>
   </span>
   <span class="saved-orders-banner-actions">
     <span class="saved-orders-banner-chat">
-      <svg viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M20 11.5a7.5 7.5 0 0 1-8 7.47 8.8 8.8 0 0 1-3.35-.94L4 19.5l1.46-4.17A7.1 7.1 0 0 1 4 11.5a7.5 7.5 0 0 1 8-7.47 7.5 7.5 0 0 1 8 7.47Z"></path>
       </svg>
       <strong id="savedOrdersCount" class="saved-orders-banner-count" aria-live="polite">0</strong>
@@ -299,7 +244,7 @@
 ></div>
 
 <div id="catalogEmpty" class="catalog-empty" hidden>
-  <div class="catalog-empty-icon" aria-hidden="true">🌸</div>
+  <div class="catalog-empty-icon" aria-hidden="true">🍅</div>
   <strong id="catalogEmptyTitle">Ничего не найдено</strong>
   <p id="catalogEmptyText">Попробуйте изменить запрос или сбросить фильтры.</p>
   <button type="button" id="resetCatalogFilters">Сбросить поиск</button>
@@ -312,14 +257,14 @@
 >
 
   <img
-    src="./flower/season-farewell.webp?v=farewell1"
-    alt="До скорой встречи"
+    src="./tomato/season-end.png"
+    alt="Томатик"
     loading="lazy"
     decoding="async"
   >
 
   <h2>
-    Сезон завершён!
+    Сезон завершен!
   </h2>
 
   <p>
@@ -333,7 +278,7 @@
   <a
     id="catalogPdfLink"
     class="catalog-pdf-link"
-    href="#"
+    href="https://github.com/catalog-tomatov/catalog-tomatov.github.io/releases/download/catalog-2026-2027/catalog.pdf"
     target="_blank"
     rel="noopener"
   >
@@ -359,9 +304,9 @@
     aria-label="Вернуться в каталог"
   >
     <svg
-      width="26"
-      height="26"
-      viewBox="0 0 26 26"
+      width="20"
+      height="20"
+      viewBox="0 0 24 24"
       aria-hidden="true"
     >
       <path
@@ -384,9 +329,9 @@
         <path d="M16 10V7a3 3 0 0 1 3-3h9a3 3 0 0 1 3 3v3" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
         <rect x="6" y="10" width="35" height="7" rx="2.5" fill="currentColor"/>
         <path d="M9 19h29l-3 23H15a3 3 0 0 1-3-2.7L9 19Z" fill="currentColor"/>
-        <path d="m17 24 1.3 12M24 24v12M31 24l-1.3 12" stroke="#fffafc" stroke-width="2.6" stroke-linecap="round"/>
-        <path d="m31 27 5 5 5-5 4 4-5 5 5 5-4 4-5-5-5 5-4-4 5-5-5-5Z" fill="#faeaf0" stroke="#faeaf0" stroke-width="5" stroke-linejoin="round"/>
-        <path d="m31 27 5 5 5-5 4 4-5 5 5 5-4 4-5-5-5 5-4-4 5-5-5-5Z" fill="#fffafc" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/>
+        <path d="m17 24 1.3 12M24 24v12M31 24l-1.3 12" stroke="#fffdfa" stroke-width="2.6" stroke-linecap="round"/>
+        <path d="m31 27 5 5 5-5 4 4-5 5 5 5-4 4-5-5-5 5-4-4 5-5-5-5Z" fill="#fbece6" stroke="#fbece6" stroke-width="5" stroke-linejoin="round"/>
+        <path d="m31 27 5 5 5-5 4 4-5 5 5 5-4 4-5-5-5 5-4-4 5-5-5-5Z" fill="#fffdfa" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/>
       </svg>
     </button>
   </div>
@@ -410,7 +355,7 @@
     <div>
 
       <div id="cartFooterCount">
-        0 шт.
+        0 пак.
       </div>
 
       <div id="cartFooterPrice">
@@ -457,9 +402,9 @@
   aria-label="Вернуться в корзину"
 >
   <svg
-    width="26"
-    height="26"
-    viewBox="0 0 26 26"
+    width="20"
+    height="20"
+    viewBox="0 0 24 24"
     aria-hidden="true"
   >
     <path
@@ -510,50 +455,118 @@
   </div>
 
 
-<fieldset class="receiving-method" id="receivingMethodField">
-  <legend>Получение</legend>
-  <div class="receiving-switch">
-    <label class="receiving-choice">
-      <input type="radio" name="receivingMethod" id="receivingPickup" value="pickup" checked>
-      <span class="receiving-choice-face">Самовывоз</span>
-    </label>
-    <label class="receiving-choice">
-      <input type="radio" name="receivingMethod" id="receivingShipping" value="shipping">
-      <span class="receiving-choice-face">Отправка</span>
-    </label>
-  </div>
-  <p class="receiving-note" id="receivingPickupNote">Адрес и время сообщу перед раздачей.</p>
-  <div class="receiving-shipping" id="receivingShippingDetails" hidden>
-    <div class="checkout-field">
-      <label class="visually-hidden" for="receivingCity">Город</label>
-      <input
-        type="text"
-        id="receivingCity"
-        placeholder="Город"
-        autocomplete="address-level2"
-        maxlength="120"
-        aria-describedby="receivingCityError receivingShippingNote"
-        disabled
-      />
-      <div id="receivingCityError" class="field-error" aria-live="polite"></div>
-    </div>
-    <p class="receiving-note" id="receivingShippingNote">Способ и стоимость отправки согласуем отдельно. Отправка не входит в сумму заказа.</p>
-  </div>
-</fieldset>
+<select id="pickupPoint" style="display:none">
+
+  <option
+    value=""
+    selected
+    disabled
+  >
+    Выберите точку выдачи
+  </option>
+
+  <!-- Добавляйте и удаляйте точки только здесь. -->
+  <!-- data-requires-address="true" включает поле адреса ПВЗ. -->
+
+
+  <option value="ozon" data-requires-address="true">
+    Ozon
+  </option>
+
+  <option value="zhdanovsky">
+    Ждановский
+  </option>
+
+  <option value="sormovo">
+    Сормово
+  </option>
+
+   <option value="grebnoy">
+    Гребной канал
+  </option>
+
+  <option value="nevzorovy">
+    Невзоровых
+  </option>
+
+  <option value="sherbinki">
+    Щербинки
+  </option>
+
+  <option value="moscovskoe">
+    Московское шоссе
+  </option>
+
+  <option value="avtozavod">
+    Автозавод
+  </option>
+
+  <option value="zharptiza">
+    ТРЦ «Жар-Птица»
+  </option>
+
+   <option value="doskino">
+    от Веры С. - Доскино
+  </option>
+
+  <option value="Ufa">
+    Оксана Масайло УФА
+  </option>
+
+  </select>
+
+<div class="pickup-dropdown">
+
+  <button
+    type="button"
+    class="pickup-trigger"
+    id="pickupTrigger"
+    aria-haspopup="dialog"
+    aria-expanded="false"
+    aria-controls="pickupDialog"
+    aria-describedby="pickupPointError"
+  >
+    Выберите точку выдачи
+  </button>
+
+  <div id="pickupPointError" class="field-error" aria-live="polite"></div>
+
+</div>
+
+<div class="checkout-field" id="pvzAddressField" hidden>
+  <label class="visually-hidden" for="pvzAddress">Адрес пункта выдачи</label>
+  <input
+    type="text"
+    id="pvzAddress"
+    placeholder="Адрес ПВЗ"
+    autocomplete="street-address"
+    aria-describedby="pvzAddressError"
+  />
+  <div id="pvzAddressError" class="field-error" aria-live="polite"></div>
+</div>
   <div id="orderSubmitError" class="order-submit-error" role="alert" hidden>
     Сервер не ответил. Корзина сохранена — нажмите «Повторить».
   </div>
   <button id="removeUnavailableOrderItems" type="button" hidden>Удалить недоступное</button>
-  <div class="checkout-footer">
   <button id="createOrderBtn" type="button">
     Создать заказ
   </button>
-</div>
 
 </div>
 
 
   </div>
+
+  <dialog id="pickupDialog" class="pickup-dialog" aria-modal="true" aria-labelledby="pickupDialogTitle">
+    <div class="pickup-dialog-box">
+      <div class="pickup-dialog-heading">
+        <h2 id="pickupDialogTitle">Выберите точку выдачи</h2>
+        <button id="pickupCloseBtn" class="pickup-dialog-close" type="button" aria-label="Закрыть выбор точки выдачи" autofocus>×</button>
+      </div>
+      <div class="pickup-menu" id="pickupMenu" role="listbox" aria-label="Точки выдачи"></div>
+      <button id="pickupMoreBtn" class="pickup-more" type="button" hidden>Показать ещё точки ↓</button>
+    </div>
+  </dialog>
 
  <!-- SHEET -->
 
@@ -578,8 +591,8 @@
 
   <div class="client-divider-line"></div>
 
-  <div class="client-divider-flower">
-    🌸
+  <div class="client-divider-tomato">
+    🍅
   </div>
 
   <div class="client-divider-line"></div>
@@ -592,24 +605,12 @@
 
     <button id="newOrderBtn" type="button">
 
-  <svg class="btn-icon" viewBox="0 0 48 48" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-    <defs>
-      <linearGradient id="flowerNewPaper" x1="0" y1="0" x2="1" y2="1">
-        <stop stop-color="#fffef9"/>
-        <stop offset="1" stop-color="#dce8cb"/>
-      </linearGradient>
-      <linearGradient id="flowerNewBadge" x1="0" y1="0" x2="0" y2="1">
-        <stop stop-color="#fff4cc"/>
-        <stop offset="1" stop-color="#e4bd72"/>
-      </linearGradient>
-    </defs>
-    <path d="M10 6h17l10 10v23a4 4 0 0 1-4 4H10a4 4 0 0 1-4-4V10a4 4 0 0 1 4-4Z" fill="#263e30" opacity=".25" transform="translate(0 1.5)"/>
-    <path d="M10 4h17l10 10v23a4 4 0 0 1-4 4H10a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4Z" fill="url(#flowerNewPaper)" stroke="#fffdf5" stroke-width="1.5"/>
-    <path d="M27 4v8a2 2 0 0 0 2 2h8Z" fill="#b6cba3" stroke="#9ab18a" stroke-width="1.2"/>
-    <path d="M13 18h15m-15 6h11m-11 6h7" stroke="#6b815e" stroke-width="2.5"/>
-    <circle cx="35" cy="35" r="11" fill="url(#flowerNewBadge)" stroke="#fff5d5" stroke-width="1.5"/>
-    <path d="M35 30v10m-5-5h10" stroke="#4d6444" stroke-width="3"/>
-  </svg>
+  <img
+    src="tomato/newbtn.png"
+    loading="lazy"
+    decoding="async"
+    class="btn-icon"
+  >
 
   <div class="btn-text">
 
@@ -618,7 +619,7 @@
     </div>
 
     <div class="btn-subtitle">
-      Создать отдельный заказ
+      Создать еще один заказ
     </div>
 
   </div>
@@ -628,28 +629,12 @@
 
 <button id="addonOrderBtn" type="button">
 
-  <svg class="btn-icon" viewBox="0 0 48 48" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-    <defs>
-      <linearGradient id="flowerAddonBack" x1="0" y1="0" x2="1" y2="1">
-        <stop stop-color="#e6edda"/>
-        <stop offset="1" stop-color="#a8bd98"/>
-      </linearGradient>
-      <linearGradient id="flowerAddonPaper" x1="0" y1="0" x2="1" y2="1">
-        <stop stop-color="#fffefb"/>
-        <stop offset="1" stop-color="#e8eedc"/>
-      </linearGradient>
-      <linearGradient id="flowerAddonBadge" x1="0" y1="0" x2="0" y2="1">
-        <stop stop-color="#91a984"/>
-        <stop offset="1" stop-color="#476140"/>
-      </linearGradient>
-    </defs>
-    <rect x="13" y="3" width="27" height="34" rx="5" fill="url(#flowerAddonBack)" stroke="#7e9773" stroke-width="1.5"/>
-    <rect x="5" y="9" width="28" height="34" rx="5" fill="#536b47" opacity=".15" transform="translate(0 1.5)"/>
-    <rect x="5" y="9" width="28" height="34" rx="5" fill="url(#flowerAddonPaper)" stroke="#a4b797" stroke-width="1.5"/>
-    <path d="M12 17h14m-14 6h14m-14 6h9" stroke="#6b815e" stroke-width="2.5"/>
-    <circle cx="35" cy="35" r="11" fill="url(#flowerAddonBadge)" stroke="#f7faec" stroke-width="1.5"/>
-    <path d="M35 30v10m-5-5h10" stroke="#fffdf4" stroke-width="3"/>
-  </svg>
+  <img
+    src="tomato/reorder.png"
+    loading="lazy"
+    decoding="async"
+    class="btn-icon"
+  >
 
   <div class="btn-text">
 
@@ -658,7 +643,7 @@
     </div>
 
     <div class="btn-subtitle">
-      Добавить к существующему
+      Добавить к своему заказу
     </div>
 
   </div>
@@ -685,7 +670,7 @@
   <div class="client-modal-box">
 
     <div class="client-found-title" id="orderSelectTitle">
-      🌸 Выберите заказ
+      🍅 Выберите заказ
     </div>
 
     <div
@@ -695,7 +680,7 @@
         color:#7b6d5f;
       "
     >
-      Для какого заказа добавить цветы?
+      Для какого заказа добавить томаты?
     </div>
 
     <div id="orderSelectList"></div>
@@ -722,6 +707,7 @@
 <div
   class="client-modal"
   id="orderLabelModal"
+
   role="dialog"
   aria-modal="true"
   aria-labelledby="orderLabelTitle"
@@ -729,22 +715,21 @@
 >
   <div class="client-modal-box">
 
-    <button
-      type="button"
-      id="closeOrderLabelModal"
-      class="modal-close"
-      aria-label="Вернуться к найденному заказу"
-    >
-      ✕
-    </button>
+  <button
+    type="button"
+    id="closeOrderLabelModal"
+    class="modal-close"
+    aria-label="Вернуться к найденному заказу"
+  >
+    ✕
+  </button>
 
-    <div class="order-label-title" id="orderLabelTitle">
-      🌷 Новый заказ
-    </div>
-
-    <div class="order-label-caption">
-      <label for="orderLabelInput">Название заказа</label>
-    </div>
+  <div
+    class="order-label-title"
+    id="orderLabelTitle"
+  >
+    🍅 ЗАКАЗ
+  </div>
 
     <input
       type="text"
@@ -754,28 +739,27 @@
     >
 
     <div class="order-label-hint">
-      <strong>Например:</strong>
 
-      <ul>
-        <li>Для себя</li>
-        <li>Для подруги</li>
-        <li>Для соседки</li>
-        <li>Для коллеги</li>
-        <li>Для Марины/Оли/Лены</li>
-      </ul>
+      Например:
+
+      <br>• для себя
+      <br>• для подруги
+      <br>• для соседки
+      <br>• для коллеги
+      <br>• для Марины/Оли/Лены
+
     </div>
 
-    <div class="checkout-footer order-label-footer">
-      <button
-        type="button"
-        id="createLabeledOrderBtn"
-        class="order-label-btn"
-      >
-        Создать заказ
-      </button>
-    </div>
+    <button
+      type="button"
+      id="createLabeledOrderBtn"
+      class="order-label-btn"
+    >
+      Создать заказ
+    </button>
 
   </div>
+
 </div>
 
 
@@ -797,16 +781,13 @@
         class="saved-orders-back"
         aria-label="Закрыть сохранённые заказы"
       >
-        <svg viewBox="0 0 26 26" aria-hidden="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M19 12H5M12 19l-7-7 7-7"></path>
         </svg>
       </button>
       <h2 id="savedOrdersTitle">Сохранённые заказы</h2>
     </div>
-    <p class="saved-orders-hint">Откройте заказ для просмотра или чат — для связи с продавцом.</p>
-    <div class="flower-saved-toolbar">
-      <button id="retryPendingOrderBtn" type="button" class="flower-order-secondary" hidden>Проверить отправку заказа</button>
-    </div>
+    <p class="saved-orders-hint">Откройте заказ для подробностей или чат — для связи с продавцом.</p>
 
     <div id="savedOrdersList" class="saved-orders-list"></div>
   </div>
@@ -826,47 +807,59 @@
   id="sheetBox"
 >
 
-<div class="sheet-header">
+  <div class="sheet-header">
 
-  <div class="sheet-header-main">
+    <div>
 
-    <div class="sheet-brand">
-      🌷 КАТАЛОГ ЦВЕТОВ
+      <div
+        class="sheet-logo"
+        id="sheetTitle"
+      >
+        КАРТОЧКА ЗАКАЗА
+      </div>
+
+      <div
+        class="sheet-subtitle"
+        id="sheetDate"
+      ></div>
+
+      <div
+  class="sheet-order-label"
+  id="sheetOrderLabel"
+></div>
+
+<button
+  type="button"
+  id="copyOrderIdBtn"
+  class="copy-order-id"
+  data-html2canvas-ignore="true"
+  style="display:none"
+>
+  Скопировать номер
+</button>
+
     </div>
 
-    <div class="sheet-logo" id="sheetTitle">
-      КАРТОЧКА ЗАКАЗА
+    <div class="sheet-total-block">
+      <div
+        class="sheet-total"
+        id="sheetTotal"
+      >
+        0 ₽
+      </div>
+      <div
+        class="sheet-total-caption"
+        id="sheetTotalCaption"
+        hidden
+      >
+        дозаказ
+      </div>
     </div>
 
   </div>
-
-  <div class="sheet-total-block">
-
-    <div class="sheet-total" id="sheetTotal">
-      0 ₽
-    </div>
-
-    <div
-      class="sheet-total-caption"
-      id="sheetTotalCaption"
-      hidden
-    >
-      дозаказ
-    </div>
-
-  </div>
-
-  <div class="sheet-meta">
-
-    <div class="sheet-subtitle" id="sheetDate"></div>
-
-    <div class="sheet-order-label" id="sheetOrderLabel"></div>
-
-  </div>
-
-</div>
 
   <div class="sheet-client-block">
+
     <div
       class="sheet-client"
       id="sheetClient"
@@ -874,11 +867,6 @@
 
   </div>
 
-  <p id="sheetSyncState" class="flower-sheet-notice" hidden></p>
-<div class="sheet-list-heading">
-  <span>Состав заказа</span>
-  <span>Кол-во</span>
-</div>
   <div
     class="sheet-items"
     id="sheetItems"
@@ -900,45 +888,64 @@
     </div>
 
     <div id="sheetTotalItems">
-      0 шт.
+      0 п
     </div>
 
   </div>
 
   <div class="sheet-message">
-    <strong>Заказ сформирован 🌷</strong>
-    <p>Пожалуйста, отправьте карточку заказа продавцу.</p>
-    <p class="sheet-contact">Контакт: +7 999 121-08-77</p>
+
+    Заказ сформирован 🌱
+
+    <br><br>
+
+    Пожалуйста,
+    отправьте карточку заказа
+    продавцу для подтверждения
+    и дальнейшей оплаты.
+
+    <br><br>
+
+    <div class="contact-row">
+
+  <span>
+    Контакт: +7 999 121-08-77
+  </span>
+
+  <button id="copyPhoneBtn">
+
+     <img
+      src="./tomato/copy-contact.png"
+    loading="lazy"
+    decoding="async"
+      alt="Скопировать номер"
+    >
+  
+  </button>
+
+</div>
+
   </div>
 
   <div class="sheet-buttons">
-  <button
-    type="button"
-    id="saveBtn"
-    class="flower-order-primary"
-  >
-    <span>Отправить заказ</span>
 
-    <svg
-      class="sheet-send-arrow"
-      viewBox="0 0 24 24"
-      fill="none"
-      aria-hidden="true"
-      focusable="false"
+    <img
+      id="saveBtn"
+      src="./tomato/send-card.png"
+      decoding="sync"
+      fetchpriority="high"
+      alt="Отправить карточку заказа"
+      role="button"
+      tabindex="0"
+      class="sheet-action-btn"
     >
-      <path
-        d="M3 12H21M14 5L21 12L14 19"
-        stroke="currentColor"
-        stroke-width="2.4"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      />
-    </svg>
-  </button>
-</div>
+
+  </div>
+
   <div
     id="savedSheetActions"
     class="saved-sheet-actions"
+    data-html2canvas-ignore="true"
     hidden
   >
     <button type="button" id="saveSavedOrderBtn">
@@ -970,8 +977,8 @@
     <p class="order-chat-eyebrow">ЗАКАЗ СОХРАНЁН</p>
     <h2 id="shareChannelTitle">Куда отправить заказ?</h2>
     <button type="button" id="chooseInternalChat" class="share-channel-option chat-option">
-      <span class="share-channel-icon chat-mark" aria-hidden="true"><img src="./flower/chat-icon.svg" alt=""></span>
-      <span><strong>Внутренний чат</strong><small>Откроется чат по заказу с продавцом прямо в каталоге</small></span>
+      <span class="share-channel-icon chat-mark" aria-hidden="true"><img src="./chat-icon.png" alt=""></span>
+      <span><strong>Внутренний чат</strong><small>Откроется чат с продавцом прямо в каталоге</small></span>
       <b aria-hidden="true">›</b>
     </button>
     <button type="button" id="chooseMaxChannel" class="share-channel-option max-option">
@@ -1008,7 +1015,7 @@
     </header>
     <div class="order-chat-privacy"><span aria-hidden="true">🔒</span><span>Переписку по заказу видят только покупатель и продавец.</span></div>
     <div id="orderChatError" class="order-chat-error" role="alert" hidden></div>
-    <div id="orderChatLoading" class="order-chat-loading" role="status" aria-label="Открываем чат"><span aria-hidden="true">●</span><span aria-hidden="true">●</span><span aria-hidden="true">●</span></div>
+    <div id="orderChatLoading" class="order-chat-loading">Открываем чат…</div>
     <aside id="orderChatMaxWarning" class="order-chat-max-warning" hidden>
       <strong>Вы выбрали общение через MAX</strong>
       <span>Если переписка с продавцом уже началась в MAX, создавать второй чат здесь необязательно.</span>
@@ -1022,29 +1029,39 @@
       <span id="orderChatFileName"></span>
       <button type="button" id="removeOrderChatFile" aria-label="Убрать файл">×</button>
     </div>
-    <div id="orderChatQuotaRow" class="order-chat-quota" hidden><span id="orderChatQuota"></span></div>
+    <div class="order-chat-quota"><span id="orderChatQuota"></span></div>
     <form id="orderChatComposer" class="order-chat-composer">
-      <button type="button" id="orderChatAttachButton" class="order-chat-attach" aria-label="Прикрепить чек или изображение"><span aria-hidden="true">+</span></button>
-      <input id="orderChatFile" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" hidden>
+      <button type="button" id="orderChatAttachButton" class="order-chat-attach" aria-label="Прикрепить чек или изображение">
+        <span aria-hidden="true">+</span>
+      </button>
+      <input id="orderChatFile" class="order-chat-file-input" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,application/pdf,.jpg,.jpeg,.png,.webp,.heic,.heif,.pdf" tabindex="-1" aria-hidden="true">
       <textarea id="orderChatInput" rows="1" maxlength="2000" placeholder="Введите сообщение…" aria-label="Сообщение"></textarea>
       <button type="submit" id="sendOrderChatMessage" class="order-chat-send" aria-label="Отправить">➤</button>
     </form>
   </section>
-  <div id="orderChatAttachmentViewer" class="chat-attachment-viewer" role="dialog" aria-modal="true" aria-labelledby="orderChatAttachmentTitle" aria-hidden="true" hidden>
-    <section class="chat-attachment-viewer-panel">
-      <header class="chat-attachment-viewer-header">
-        <h3 id="orderChatAttachmentTitle">Вложение</h3>
-        <button type="button" id="closeOrderChatAttachment" class="chat-attachment-viewer-close" aria-label="Закрыть вложение">×</button>
-      </header>
-      <div id="orderChatAttachmentContent" class="chat-attachment-viewer-content"></div>
-      <div class="chat-attachment-viewer-actions">
-        <a id="orderChatAttachmentOpen" target="_blank" rel="noopener noreferrer" hidden>Открыть</a>
-        <a id="orderChatAttachmentDownload" download hidden>Скачать</a>
-      </div>
-    </section>
-  </div>
 </div>
 
+<!-- CONTEXTUAL PUSH PERMISSION FOR ORDER CHAT -->
+<div
+  id="chatPushPermissionModal"
+  class="order-chat-overlay chat-push-permission-modal"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="chatPushPermissionTitle"
+  aria-hidden="true"
+  hidden
+>
+  <section class="chat-push-permission-sheet">
+    <button type="button" id="closeChatPushPermission" class="order-chat-close" aria-label="Закрыть">×</button>
+    <span class="chat-push-permission-icon" aria-hidden="true">●</span>
+    <p class="order-chat-eyebrow">УВЕДОМЛЕНИЯ</p>
+    <h2 id="chatPushPermissionTitle">Не пропустить ответ продавца</h2>
+    <p class="chat-push-permission-copy">Сообщение придёт на телефон, даже если каталог закрыт. Ваши собственные сообщения уведомления не создают.</p>
+    <button type="button" id="enableChatPushPermission" class="chat-push-permission-primary">Включить уведомления</button>
+    <button type="button" id="laterChatPushPermission" class="chat-push-permission-later">Не сейчас</button>
+    <p id="chatPushPermissionError" class="order-chat-inline-error" role="alert" hidden></p>
+  </section>
+</div>
 
 <!-- ORDER RESTORATION WITHOUT AN ACCOUNT -->
 <div
@@ -1062,14 +1079,9 @@
     <p class="order-chat-eyebrow">БЕЗ РЕГИСТРАЦИИ</p>
     <h2 id="restoreOrderTitle">Восстановление заказа</h2>
     <label for="restoreOrderId">Номер заказа</label>
-    <input id="restoreOrderId" type="text" autocomplete="off" spellcheck="false">
-    <label for="restoreOrderPhone">Номер телефона</label>
-    <input id="restoreOrderPhone" type="tel" inputmode="tel" autocomplete="tel" value="+7" placeholder="+7 (___) ___-__-__">
-    <div id="restoreOrderProof" hidden>
-      <label for="restoreOrderCode">Подтвердите доступ</label>
-      <input id="restoreOrderCode" type="password" autocomplete="off" spellcheck="false" aria-describedby="restoreOrderHint restoreOrderError">
-      <p id="restoreOrderHint" class="flower-restore-hint">На другом устройстве потребуется подтверждение доступа. Если у вас нет ранее сохранённого кода, обратитесь к продавцу.</p>
-    </div>
+    <input id="restoreOrderId" type="text" inputmode="numeric" autocomplete="off">
+    <label for="restoreOrderPhone">Телефон, указанный при оформлении</label>
+    <input id="restoreOrderPhone" type="tel" inputmode="tel" autocomplete="tel" value="+7" aria-describedby="restoreOrderError">
     <button type="button" id="restoreOrderSubmit" class="restore-order-submit">Восстановить</button>
     <p id="restoreOrderError" class="order-chat-inline-error" hidden></p>
   </section>
@@ -1093,9 +1105,9 @@
   aria-label="Закрыть карточку сорта"
 >
   <svg
-    width="26"
-    height="26"
-    viewBox="0 0 26 26"
+    width="20"
+    height="20"
+    viewBox="0 0 24 24"
     aria-hidden="true"
   >
     <path
@@ -1133,7 +1145,6 @@
         class="popup-description"
       ></div>
 
-      <div id="flowerPurchase" class="flower-purchase"></div>
     </div> <!-- popup-content -->
 </div> <!-- popup-box -->
 </div> <!-- popup -->
@@ -1146,67 +1157,58 @@
 
 
 
+<script src="./vendor/canvas-confetti-1.9.3.min.js"></script>
 
+<script src="./vendor/html2canvas-1.4.1.min.js"></script>
 
 <button id="backToTopBtn" class="back-to-top" type="button" aria-label="Вернуться наверх">↑</button>
 
-
-
-<aside id="flowerMiniCart" class="flower-mini-cart" aria-label="Корзина быстрого доступа" hidden>
-  <div class="flower-mini-summary"><span id="flowerMiniCount">0 шт.</span><span aria-hidden="true">·</span><strong id="flowerMiniPrice">0 ₽</strong></div>
-  <button id="flowerMiniCartButton" type="button">Корзина <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
-</aside>
-
-<dialog id="flowerDataDialog" class="flower-data-dialog info-one" aria-labelledby="flowerDataTitle">
-<header class="io-header"><div><h2 id="flowerDataTitle">Важная информация</h2><p>Раздача заказов</p></div><button id="closeFlowerData" type="button" aria-label="Закрыть информацию">×</button></header>
-<div class="io-scroll">
-<div id="flowerDemoDataActions">
-    <button id="downloadFlowerCSV" type="button">Скачать таблицу</button>
-    <label class="flower-upload" for="flowerCSV">Загрузить таблицу<input id="flowerCSV" type="file" accept=".csv,.tsv,text/csv" class="visually-hidden"></label>
-    <button id="restoreFlowerDemo" type="button">Вернуть пример</button>
-  </div>
-<div class="io-content">
-<section class="io-section io-delivery" aria-labelledby="io-delivery-title">
-<div class="io-title"><svg class="io-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5h13v13H2zM15 9h4l3 4v5h-7"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></svg><h3 id="io-delivery-title">Доставка в другие города</h3></div>
-<div class="io-lead"><div><div class="io-date">15–30 апреля</div><div class="io-sub">Укоренённые черенки</div></div><img src="./flower/info-cuttings.webp?v=2" width="384" height="294" decoding="async" alt="Укоренённый черенок с корнями"></div>
-<div class="io-facts"><div><svg class="io-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 7 9-4 9 4v10l-9 4-9-4zM3 7l9 5 9-5M12 12v9M7.5 5l9 5"/></svg><span>Заказы кратно <b>12 шт.</b> — для упаковки в блистер без пустот. Сорта любые.</span></div><div><svg class="io-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="15" rx="3"/><path d="M21 10h-6a3 3 0 0 0 0 6h6M16 13h.1"/></svg><span>Упаковка входит в стоимость растений. <b>Доставка оплачивается отдельно.</b></span></div><div><svg class="io-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="4"/></svg><span>Фото упаковки пришлю.</span></div></div>
-<p class="io-caution"><svg class="io-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2 21h20zM12 9v5m0 3h.01"/></svg><span><b>За работу служб доставки</b> и погодные условия при перевозке <b>ответственности не несу.</b></span></p>
-</section>
-<section class="io-section io-pickup" aria-labelledby="io-pickup-title">
-<div class="io-title"><svg class="io-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg><h3 id="io-pickup-title">Самовывоз · Гребной канал</h3></div>
-<div class="io-lead"><div class="io-lead-copy"><div class="io-date">В мае</div><div class="io-sub">В горшочках<br><b>200–250 мл</b></div></div><img src="./flower/info-pots.webp?v=2" width="384" height="294" decoding="async" alt="Растение в горшочке"></div>
-<div class="io-weather"><svg class="io-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="4"/><path d="M8 1v2M1 8h2m10-5 2-2M3 3 1 1M9 16a4 4 0 0 1 7-3 4 4 0 1 1 3 8H8a3 3 0 0 1 1-5Z"/></svg><div><b>Сроки зависят от погоды</b><span>Обычно — во второй половине мая.</span></div></div>
-</section>
-</div><p id="flowerDataStatus" role="status"></p>
-</div>
-<footer class="io-footer"><div class="io-recovery"><p>Если вы сменили телефон, удалили приложение или хотите посмотреть заказ на другом устройстве.</p><button id="flowerRestoreOrderBtn" type="button" class="flower-order-secondary" hidden><svg class="io-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11a9 9 0 1 1 3 7M3 4v7h7M12 7v5l3 2"/></svg><span>Восстановить заказ</span></button></div><button id="flowerRetryOrderBtn" type="button" class="flower-order-secondary" hidden>Проверить отправку заказа</button></footer>
+<dialog id="tomatoPicker" class="seed-picker" aria-labelledby="pickerTitle">
+  <header class="picker-header">
+    <button type="button" id="pickerBack" hidden>Назад</button>
+    <span id="pickerProgress">Шаг 1 из 3</span>
+    <button type="button" id="pickerClose" aria-label="Закрыть подбор">×</button>
+  </header>
+  <h2 id="pickerTitle" tabindex="-1">Где будете выращивать томаты?</h2>
+  <section data-picker-step="0">
+    <p class="picker-explanation">Выберите место выращивания — учтём его при подборе сортов.</p>
+    <div class="picker-choices" role="group" aria-label="Место выращивания">
+      <button type="button" data-picker-place="greenhouse" aria-pressed="false">Теплица</button>
+      <button type="button" data-picker-place="outdoor" aria-pressed="false">Открытый грунт</button>
+      <button type="button" data-picker-place="both" aria-pressed="false">И то и другое</button>
+    </div>
+  </section>
+  <section data-picker-step="1" hidden>
+    <p class="picker-explanation">Введите количество разных сортов томатов. Минимум — 10.</p>
+    <form id="pickerQuantityForm" novalidate>
+      <label for="pickerCount">Количество сортов</label>
+      <input id="pickerCount" type="number" inputmode="numeric" min="10" step="1" autocomplete="off" aria-describedby="pickerCapacity pickerError">
+      <p id="pickerCapacity"></p>
+      <button type="submit" id="pickerNext" class="picker-primary">Далее</button>
+    </form>
+  </section>
+  <section data-picker-step="2" hidden>
+    <p class="picker-explanation">Добавим один случайный доступный огурец.</p>
+    <div class="picker-choices picker-choices-two" role="group" aria-label="Добавить огурец">
+      <button type="button" data-picker-cucumber="yes" aria-pressed="false">Да</button>
+      <button type="button" data-picker-cucumber="no" aria-pressed="false">Нет</button>
+    </div>
+    <button type="button" id="pickerBuild" class="picker-primary" disabled>Подобрать набор</button>
+  </section>
+  <section data-picker-step="3" hidden>
+    <p id="pickerResultNote" class="picker-explanation"></p>
+    <div id="pickerProducts" class="picker-products"></div>
+    <div class="picker-total"><span>Итого</span><strong id="pickerTotal"></strong></div>
+    <button type="button" id="pickerAdd" class="picker-primary">Добавить набор в корзину</button>
+    <button type="button" id="pickerReroll" class="picker-secondary">Подобрать ещё раз</button>
+  </section>
+  <p id="pickerError" class="picker-error" role="alert" hidden></p>
 </dialog>
 
-
-
-
-
-
-
-
-
-
-
-<!-- Botanical Push Welcome: native dialog; the existing chat API handles subscription. -->
-<dialog id="flowerChatPushPrompt" aria-labelledby="flowerChatPushTitle" aria-describedby="flowerChatPushDescription">
-  <div class="fpw-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-5-5.92V1.8h-2v.28A6 6 0 0 0 6 8c0 6-2 7-3 8h18c-1-1-3-2-3-8Z"/><path d="M9.5 19a2.5 2.5 0 0 0 5 0"/></svg></div>
-  <h2 id="flowerChatPushTitle">Не пропустить ответ продавца</h2>
-  <p id="flowerChatPushDescription" class="fpw-description">Уведомление придёт, даже когда каталог закрыт.</p>
-  <button type="button" id="flowerChatPushEnable">Включить уведомления</button>
-  <p id="flowerChatPushNotice" role="status" hidden></p>
-  <button type="button" id="flowerChatPushLater" autofocus>Не сейчас</button>
-</dialog>
-
-<script>
-if (!window.__flowerBrowserBlocked) {
-  document.write('<script src="./script.js?v=20261211-smart-chat30-viewport14"><\/script>');
-}
-</script>
+<script src="script.js?v=109"></script>
+<script src="tomato-traits-2627.js?v=2"></script>
+<script src="tomato-picker.js?v=3"></script>
+<script src="chat.js?v=20261211-economy30"></script>
 
 </body>
 
