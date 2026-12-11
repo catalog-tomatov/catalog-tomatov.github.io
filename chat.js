@@ -7,7 +7,7 @@
   const CHAT_CONFIG_KEY = "tomatoChatSeasonConfig";
   const CHAT_POLL_FAST_INTERVAL = 3000;
   const CHAT_POLL_IDLE_INTERVAL = 15000;
-  const CHAT_POLL_CONNECTED_INTERVAL = 300000;
+  const VIEW_SUMMARY_COALESCE_MS = 15000;
   const CHAT_POLL_FAST_WINDOW = 60000;
   const ORDER_STATUS_GS_FALLBACK_INTERVAL = 15000;
   const CHAT_PUSH_SNOOZE_KEY = "tomatoChatPushSnoozedUntil";
@@ -71,6 +71,9 @@ const CHAT_PAYMENT = {
     pollTimer: 0,
     chatActivityAt: 0,
     chatHistoryCheckedAt: new Map(),
+    chatCatchupNeeded: new Set(),
+    lastViewSummarySuccessAt: 0,
+    lastViewSummaryIdentity: "",
     sellerRevealTimer: 0,
     pushPromptTimer: 0,
     pushSyncPromise: null,
@@ -203,6 +206,11 @@ const CHAT_PAYMENT = {
       apiUrl: chatApiUrl(),
       orderId: order.orderId,
       chatToken: access.chatToken,
+      seasonId: connectionSeason,
+      knownUid: access.firebaseUid || "",
+      allowReuse: !forceLink && Boolean(state.accessVerification.get(key)?.verifiedAt &&
+        Date.now() - state.accessVerification.get(key).verifiedAt <= 60000),
+      forceLink,
     });
 
     if (!isCurrent()) return false;
@@ -788,6 +796,15 @@ const dbDelete = (store, key) =>
     await state.orderResetPromises?.get(key);
     if (version !== (state.orderResetVersions?.get(key) || 0) || !findSavedOrder(normalized)) return false;
     const currentEntry = state.chatCache.get(key) || {};
+    if (payload && typeof currentEntry.payload?.historyCursor === "string") {
+      // A late UI/summary snapshot must not carry a cursor past messages
+      // absent from its own cache. Falling back to a full archive is safe.
+      const retained = new Set((payload.messages || []).map(chatMessageKey));
+      const coversPrevious = (currentEntry.payload.messages || []).filter(m => !m.delivery && !m.awaitingServerEcho)
+        .every(m => retained.has(chatMessageKey(m)));
+      if (!coversPrevious) payload = { ...payload, historyCursor: "" };
+      else if (typeof payload.historyCursor !== "string") payload = { ...payload, historyCursor: currentEntry.payload.historyCursor };
+    }
     state.chatCache.set(key, {
       ...currentEntry,
       payload,
@@ -1436,7 +1453,12 @@ async function removeOutboxRequest(
       if (!access?.chatToken) throw new Error("Чат ещё не создан.");
       const cached = entry?.payload || await readCachedChat(normalized);
       if (version !== (state.orderResetVersions?.get(key) || 0)) return null;
-      const incoming = await fetchChatHistory(order, access, lastServerMessageId(cached));
+      const usedActivationPayload = Boolean(access.initialPayload);
+      const previousCursor = String(cached?.historyCursor || "");
+      const incoming = await fetchChatHistory(order, access, previousCursor);
+      const confirmedCursor = usedActivationPayload ? previousCursor :
+        (typeof incoming?.historyCursor === "string" ? incoming.historyCursor :
+          (lastServerMessageId(incoming) || (incoming?.messagesMode === "delta" ? previousCursor : "")));
       if (version !== (state.orderResetVersions?.get(key) || 0)) return null;
       state.chatHistoryCheckedAt?.set(key, Date.now());
 
@@ -1449,6 +1471,7 @@ async function removeOutboxRequest(
       const latest = state.chatCache.get(key)?.payload || await readCachedChat(normalized) || cached;
       if (version !== (state.orderResetVersions?.get(key) || 0)) return null;
       let payload = mergeChatPayload(latest, incoming);
+      payload.historyCursor = confirmedCursor;
       payload.summary = suppressReadSummary(normalized, payload.summary);
       payload = applyLatestKnownOrderStatus(payload, normalized);
       commitChatSummary(normalized, payload);
@@ -1522,6 +1545,9 @@ async function removeOutboxRequest(
     state.statusRefreshQueued = false;
     state.access.clear();
     state.chatCache.clear();
+    state.chatCatchupNeeded.clear();
+    state.lastViewSummarySuccessAt = 0;
+    state.lastViewSummaryIdentity = "";
     state.attachmentBlobs.clear();
     state.attachmentFetches.clear();
     try { await clearChatDatabase(); } catch (error) { console.warn("Не удалось очистить локальный чат", error); }
@@ -1644,6 +1670,27 @@ async function removeOutboxRequest(
     return request;
   }
 
+  function viewSummaryIdentity() {
+    return JSON.stringify([state.config?.seasonId || "", savedOrders.map(savedDeletionIdentity)]);
+  }
+
+  function refreshChatSummariesForView() {
+    if (state.summariesRefreshPromise) {
+      window.TomatoEconomy?.count("gas:view_summary_joined");
+      return state.summariesRefreshPromise;
+    }
+    const activeChatsHealthy = savedOrders.every(order => {
+      const summary = state.summaries.get(normalizeOrderId(order.orderId));
+      return summary && (summary.isActive !== true || isChatRealtimeHealthy(order.orderId));
+    });
+    if (allOrderStatusesHealthy() && activeChatsHealthy && state.lastViewSummaryIdentity === viewSummaryIdentity() &&
+        Date.now() - state.lastViewSummarySuccessAt < VIEW_SUMMARY_COALESCE_MS) {
+      window.TomatoEconomy?.count("gas:view_summary_skipped");
+      return Promise.resolve();
+    }
+    return refreshChatSummaries();
+  }
+
   function hasConfirmedOrderStatus(summary) {
     return Boolean(
       summary
@@ -1667,7 +1714,7 @@ async function removeOutboxRequest(
     window.tomatoOrderStatus?.close(state.config?.seasonId || "", orderId);
     ["access", "chatCache", "realtimeSubscriptions", "realtimeConnections",
       "realtimeReady", "realtimeRelinking", "accessVerification", "draftAccessPrimed",
-      "createPromises", "orderStatusSourceVersions"].forEach(name => state[name]?.delete(key));
+      "createPromises", "orderStatusSourceVersions", "chatCatchupNeeded"].forEach(name => state[name]?.delete(key));
     state.pushPendingAccess.delete(orderId);
     [state.pushSyncSuccessAt, state.pushSyncDeniedAt].forEach(entries => {
       for (const pushKey of entries.keys()) {
@@ -1701,7 +1748,7 @@ async function removeOutboxRequest(
     try { window.tomatoOrderStatus?.close(seasonId, orderId); } catch { /* best effort */ }
     ["access", "chatCache", "realtimeSubscriptions", "realtimeConnections", "realtimeReady",
       "realtimeRelinking", "accessVerification", "draftAccessPrimed", "createPromises",
-      "orderStatusSourceVersions", "chatHistoryCheckedAt"].forEach(name => state[name]?.delete(key));
+      "orderStatusSourceVersions", "chatHistoryCheckedAt", "chatCatchupNeeded"].forEach(name => state[name]?.delete(key));
     ["summaries", "authoritativeOrders", "authoritativeOrderVersions", "firestoreStatusSignals",
       "firestoreStatusVersions", "readStates", "pushPendingAccess"].forEach(name => state[name]?.delete(orderId));
     [state.pushSyncSuccessAt, state.pushSyncDeniedAt].forEach(entries => {
@@ -1767,6 +1814,7 @@ async function removeOutboxRequest(
   async function refreshChatSummariesNow() {
     const refreshSequence = ++state.summaryRefreshSequence;
     state.lastStatusSummaryAt = Date.now();
+    state.lastViewSummarySuccessAt = 0;
     if (!state.config || state.config.seasonClosed || !savedOrders.length) {
       state.summaries.clear();
       updateAppBadge();
@@ -1775,6 +1823,7 @@ async function removeOutboxRequest(
     const entries = [];
     const requestSeason = String(state.config.seasonId);
     const presenceGuards = capturePresenceGuards(requestSeason);
+    const viewIdentity = viewSummaryIdentity();
     const requestedIdentities = new Map();
     const requestedAccessVersions = new Map();
     const savedIdentity = (order) => JSON.stringify([order?.submissionId || "", order?.createdAt || "", order?.phone || ""]);
@@ -1797,7 +1846,7 @@ async function removeOutboxRequest(
           orderId: guard.order.orderId,
           phone: guard.order.phone,
           chatToken: access?.chatToken || "",
-          includeChatMetadata: !state.realtimeReady?.has(orderKey(id, requestSeason)),
+          includeChatMetadata: !isChatRealtimeHealthy(id),
         });
       } catch (error) {
         // Missing access is not a deletion proof; the next normal refresh can
@@ -1907,6 +1956,18 @@ async function removeOutboxRequest(
         // Missing/contradictory/failed results not confirmed above preserve the card.
         return preserveOrMarkUnavailableSummary(order);
       }));
+      // Do not suppress UI refresh after incomplete/contradictory responses.
+      if (!contradictory && combined.presence?.success === true &&
+          combined.presence?.source === "sheets_order_presence_v1" &&
+          String(combined.presence.seasonId) === requestSeason &&
+          Array.isArray(combined.presence.results) && combined.presence.results.length === presenceGuards.size &&
+          combined.presence.results.every(item => presenceGuards.has(normalizeOrderId(item?.orderId)) && item.missing === false) &&
+          new Set(combined.presence.results.map(item => normalizeOrderId(item.orderId))).size === presenceGuards.size &&
+          returnedOrderIds.size === presenceGuards.size && !summaryFailures.length &&
+          viewIdentity === viewSummaryIdentity()) {
+        state.lastViewSummarySuccessAt = Date.now();
+        state.lastViewSummaryIdentity = viewIdentity;
+      }
     } catch (error) {
       if (refreshSequence !== state.summaryRefreshSequence) return;
       if (error?.code !== "REQUEST_TIMEOUT") {
@@ -1949,7 +2010,7 @@ async function removeOutboxRequest(
     if (typeof window !== "undefined") window.tomatoOrderStatus?.close(seasonId, orderId);
     ["access", "chatCache", "realtimeSubscriptions", "realtimeConnections",
       "realtimeReady", "realtimeRelinking", "accessVerification", "draftAccessPrimed",
-      "pushPendingAccess", "pushSyncSuccessAt", "pushSyncDeniedAt", "createPromises"]
+      "pushPendingAccess", "pushSyncSuccessAt", "pushSyncDeniedAt", "createPromises", "chatCatchupNeeded"]
       .forEach(name => state[name]?.delete(key));
     ["readStates", "firestoreStatusSignals", "firestoreStatusVersions"]
       .forEach(name => state[name]?.delete(orderId));
@@ -2884,11 +2945,17 @@ async function resumeOutboxForCurrentChat() {
       }
       scheduleChatPushPrompt({ ...access, orderId: order.orderId });
 
-      // Firebase подключается параллельно и никогда не задерживает открытие
-      // чата. Apps Script остаётся источником первого снимка и резервом.
+      // Cache-first only for a server-confirmed existing subscription and
+      // complete cached messages. New activation/restore still uses Sheets.
+      const wasRealtimeHealthy = isChatRealtimeHealthy(normalizedOrderId);
+      const cacheCanOpen = !access.initialPayload && wasRealtimeHealthy &&
+        !state.chatCatchupNeeded.has(orderKey(normalizedOrderId)) &&
+        Boolean(cached?.messages?.length && !cached.localPending &&
+          (access.chatCreated === true || cached.summary?.isActive === true));
+      // Firebase connection never blocks the cached UI.
       void (access.chatCreated === true || state.summaries.get(normalizedOrderId)?.isActive === true
         ? ensureRealtimeOrder(order, access) : Promise.resolve(false)).then((connected) => {
-        if (!connected) return;
+        if (!connected || wasRealtimeHealthy) return;
         if (
           state.current === openingChat &&
           !elements.chatModal.hidden
@@ -2904,10 +2971,14 @@ async function resumeOutboxForCurrentChat() {
         console.warn("Firestore недоступен, оставлен резервный канал", realtimeError);
         if (state.current === openingChat) startChatPolling();
       });
-      const payload = await refreshChatCache(order.orderId, access);
+      const payload = cacheCanOpen ? (state.current.payload || cached) : await refreshChatCache(order.orderId, access);
       if (state.current !== openingChat) return;
-      rememberChatAccessVerified(normalizedOrderId);
-      state.draftAccessPrimed.add(orderKey(normalizedOrderId));
+      if (cacheCanOpen) window.TomatoEconomy?.count("gas:chat_history_skipped");
+      else {
+        rememberChatAccessVerified(normalizedOrderId);
+        state.draftAccessPrimed.add(orderKey(normalizedOrderId));
+        if (payload && !payload.localPending && isChatRealtimeHealthy(normalizedOrderId)) state.chatCatchupNeeded.delete(orderKey(normalizedOrderId));
+      }
       await showRefreshedChatIfOpen(order.orderId, payload, !cached?.messages?.length);
       if (state.current !== openingChat) return;
       await resumeOutboxForCurrentChat();
@@ -2956,7 +3027,7 @@ async function resumeOutboxForCurrentChat() {
     if (typeof window.restoreCatalogAfterChat === "function") {
       window.restoreCatalogAfterChat();
     }
-    if (refreshSummary) void refreshChatSummaries();
+    if (refreshSummary) void refreshChatSummariesForView();
   }
 
   function updateChatHeader(order) {
@@ -3595,11 +3666,21 @@ return card;
   async function markChatReadSnapshot(orderIdValue, chatToken, payload = null) {
     const orderId = normalizeOrderId(orderIdValue);
     if (!orderId || !chatToken) return;
+    const unreadBefore = Number(payload?.summary?.unread || 0);
     clearUnreadLocally(orderId, payload);
     const existingState = state.readStates.get(orderId) || {};
+    const readUid = state.access.get(orderKey(orderId))?.firebaseUid || "";
+    const confirmedMessages = Array.isArray(payload?.messages) ? payload.messages : [];
+    const readKey = readUid && confirmedMessages.length && confirmedMessages.every(m => m.messageId && !m.delivery && !m.awaitingServerEcho)
+      ? JSON.stringify([readUid, confirmedMessages.map(m => String(m.messageId)).sort(), payload?.summary?.lastAt || ""]) : "";
     if (existingState.promise) return existingState.promise;
+    if (unreadBefore <= 0 && readKey && existingState.confirmedReadKey === readKey && isChatRealtimeHealthy(orderId)) {
+      window.TomatoEconomy?.count("gas:chat_read_skipped");
+      return;
+    }
     const bridge = realtimeBridge();
-    const realtimeRequest = state.realtimeReady.has(orderKey(orderId)) && bridge
+    const hadRealtime = state.realtimeReady.has(orderKey(orderId)) && Boolean(bridge);
+    const realtimeRequest = hadRealtime
       ? bridge.markRead({
           seasonId: state.config?.seasonId || "",
           orderId,
@@ -3629,6 +3710,10 @@ return card;
     // больше не удерживает сводку, статус заказа или счётчик интерфейса.
     const request = Promise.allSettled([realtimeRequest,durableRead()])
       .then((results) => {
+        if (readKey && hadRealtime && results.every(result => result.status === "fulfilled")) {
+          const latest = state.readStates.get(orderId);
+          if (latest?.promise === request) state.readStates.set(orderId, { ...latest, confirmedReadKey: readKey });
+        }
         if (results.every((result) => result.status === "rejected")) {
           console.warn("Не удалось подтвердить отметку чата прочитанным");
         } else if (results[1]?.status === "rejected") {
@@ -3653,10 +3738,8 @@ return card;
     if (!state.current?.access?.chatToken || document.hidden || elements.chatModal.hidden) return;
     const recentlyActive = Date.now() - state.chatActivityAt < CHAT_POLL_FAST_WINDOW;
     const orderId = state.current.order?.orderId;
-    const sinceHistory = Date.now() - (state.chatHistoryCheckedAt?.get(orderKey(orderId)) ?? Date.now());
-    const interval = isChatRealtimeHealthy(orderId)
-      ? Math.max(1000, CHAT_POLL_CONNECTED_INTERVAL - sinceHistory)
-      : recentlyActive ? CHAT_POLL_FAST_INTERVAL : CHAT_POLL_IDLE_INTERVAL;
+    if (isChatRealtimeHealthy(orderId) || navigator.onLine === false) return;
+    const interval = recentlyActive ? CHAT_POLL_FAST_INTERVAL : CHAT_POLL_IDLE_INTERVAL;
     state.pollTimer = window.setTimeout(pollCurrentChat, interval);
   }
 
@@ -3677,26 +3760,22 @@ return card;
     state.pollTimer = 0;
   }
 
-  async function pollCurrentChat() {
-    if (!state.current?.access?.chatToken || document.hidden || elements.chatModal.hidden) return;
+  async function pollCurrentChat(forceCatchup = false) {
+    if (!state.current?.access?.chatToken || document.hidden || elements.chatModal.hidden || navigator.onLine === false) return;
     const pollingChat = state.current;
     const orderId = pollingChat.order.orderId;
-    if (isChatRealtimeHealthy(orderId) && state.chatHistoryCheckedAt?.has(orderKey(orderId))
-      && Date.now() - state.chatHistoryCheckedAt.get(orderKey(orderId)) < CHAT_POLL_CONNECTED_INTERVAL) {
-      startChatPolling();
-      return;
-    }
+    if (isChatRealtimeHealthy(orderId) && forceCatchup !== true) { stopChatPolling(); return; }
     try {
-      // Count a watchdog attempt too: a GS failure must not hammer it every
-      // second while the independent Firebase channel remains healthy.
       state.chatHistoryCheckedAt?.set(orderKey(orderId), Date.now());
       const payload = await refreshChatCache(orderId, pollingChat.access);
       if (state.current !== pollingChat) return;
       await showRefreshedChatIfOpen(orderId, payload, false);
       if (state.current !== pollingChat) return;
       state.pollFailures = 0;
+      if (forceCatchup === true && payload) state.chatCatchupNeeded.delete(orderKey(orderId));
       setChatError("");
     } catch (error) {
+      if (forceCatchup === true) state.chatCatchupNeeded.add(orderKey(orderId));
       if (state.current !== pollingChat) return;
       if (error?.code === "ORDER_NOT_FOUND") {
         clearPendingFile();
@@ -4711,23 +4790,42 @@ function queuedDelivery(request) {
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) stopChatPolling();
     else {
-      void refreshChatSummaries();
-      if (state.current && !elements.chatModal.hidden) activateChatPolling(true);
+      void refreshChatSummariesForView();
+      if (state.current && !elements.chatModal.hidden) {
+        const key = orderKey(state.current.order.orderId);
+        if (state.chatCatchupNeeded.has(key) && isChatRealtimeHealthy(state.current.order.orderId)) {
+          state.chatCatchupNeeded.delete(key);
+          void pollCurrentChat(true);
+        } else activateChatPolling(true);
+      }
     }
   });
 
   window.addEventListener("tomato-chat-realtime-health", (event) => {
-    if (!state.current || event.detail?.seasonId !== state.config?.seasonId
-      || normalizeOrderId(event.detail?.orderId) !== normalizeOrderId(state.current.order?.orderId)) return;
-    if (!event.detail.healthy) state.chatActivityAt = Date.now();
-    startChatPolling();
+    if (event.detail?.seasonId !== state.config?.seasonId || !findSavedOrder(event.detail?.orderId)) return;
+    const orderId = normalizeOrderId(event.detail.orderId);
+    const key = orderKey(orderId);
+    if (!event.detail.healthy) state.chatCatchupNeeded.add(key);
+    if (!state.current || orderId !== normalizeOrderId(state.current.order?.orderId)) return;
+    if (!event.detail.healthy) {
+      state.chatActivityAt = Date.now();
+      startChatPolling();
+    } else {
+      stopChatPolling();
+      if (!document.hidden && state.chatCatchupNeeded.delete(key)) void pollCurrentChat(true);
+    }
   });
   window.addEventListener("offline", () => {
     state.chatActivityAt = Date.now();
-    startChatPolling();
+    if (state.current) state.chatCatchupNeeded.add(orderKey(state.current.order.orderId));
+    stopChatPolling();
   });
 
-  window.addEventListener("online", () => { if (!document.hidden) void refreshChatSummaries(); });
+  window.addEventListener("online", () => {
+    if (document.hidden) return;
+    void refreshChatSummaries();
+    if (state.current && !elements.chatModal.hidden) activateChatPolling(true);
+  });
 
   // Only unhealthy realtime needs periodic Sheets fallback. The interval
   // is a local scheduler tick, not an HTTP request; healthy/hidden tabs skip it.
@@ -4753,6 +4851,7 @@ function queuedDelivery(request) {
   window.createInfoRestoreCard_ = createInfoRestoreCard;
   window.openOrderChat_ = openOrderChat;
   window.refreshChatSummaries_ = () => refreshChatSummaries();
+  window.refreshChatSummariesForView_ = () => refreshChatSummariesForView();
   window.initializeSubmittedOrderStatus_ = initializeSubmittedOrderStatus;
 
   void initializeOrderChatClient();

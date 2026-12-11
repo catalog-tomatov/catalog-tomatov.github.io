@@ -77,9 +77,19 @@ export function initFirebase() {
           if (String(error?.code || "") !== "auth/already-initialized") throw error;
           firebaseAuth = authSdk.getAuth(firebaseApp);
         }
-        firestoreDb = firestoreSdk.initializeFirestore(firebaseApp, {
-          experimentalAutoDetectLongPolling: true,
-        });
+        const settings = { experimentalAutoDetectLongPolling: true };
+        const trustedDevice = window.TOMATO_TRUSTED_DEVICE === true ||
+          window.matchMedia?.("(display-mode: standalone)")?.matches || navigator.standalone === true;
+        if (trustedDevice && typeof indexedDB !== "undefined" &&
+            typeof firestoreSdk.persistentLocalCache === "function" &&
+            typeof firestoreSdk.persistentMultipleTabManager === "function") {
+          // SDK automatically falls back to memory if IndexedDB cannot be used.
+          settings.localCache = firestoreSdk.persistentLocalCache({
+            tabManager: firestoreSdk.persistentMultipleTabManager(), cacheSizeBytes: 40 * 1024 * 1024,
+          });
+          window.TomatoEconomy?.count("firebase:persistent_requested");
+        }
+        firestoreDb = firestoreSdk.initializeFirestore(firebaseApp, settings);
 
         return {
           app: firebaseApp,
@@ -196,8 +206,31 @@ function membershipKey(seasonId, orderId, uid) {
   return `${normalizeFirestorePart(seasonId)}|${normalizeFirestorePart(orderId)}|${uid}`;
 }
 
-export async function linkRealtimeOrder({ apiUrl, orderId, chatToken }) {
+export async function linkRealtimeOrder({ apiUrl, orderId, chatToken, seasonId = "", knownUid = "", allowReuse = false, forceLink = false }) {
   const { db, user, firestoreSdk } = await getFirebaseContext();
+  // Reuse only after a recent authoritative Sheets check of the same access,
+  // with the same Firebase UID and an actual server-confirmed membership.
+  // No local or offline Firestore snapshot is a permission proof.
+  if (!forceLink && allowReuse && seasonId && knownUid === user.uid &&
+      typeof firestoreSdk.getDocFromServer === "function") {
+    const memberRef = firestoreSdk.doc(db, `${orderDocumentPath(seasonId, orderId)}/members/${user.uid}`);
+    try {
+      window.TomatoEconomy?.count("firebase:membership_probe");
+      const member = await firestoreSdk.getDocFromServer(memberRef);
+      const data = member.exists() ? member.data() : null;
+      if (data && data.uid === user.uid && data.role === "client" &&
+          String(data.seasonId) === String(seasonId) &&
+          normalizeFirestorePart(data.orderId) === normalizeFirestorePart(orderId) &&
+          user.uid === getFirebaseUser()?.uid) {
+        linkedMemberships.add(membershipKey(seasonId, orderId, user.uid));
+        window.TomatoEconomy?.count("firebase:link_reused");
+        return { success: true, seasonId, orderId, uid: user.uid, memberCreated: true };
+      }
+    } catch (error) {
+      if (!isFirestorePermissionError(error)) throw error; // no retry storm on quota/network failure
+    }
+  }
+  window.TomatoEconomy?.count("gas:chat_firestore_link");
   const firebaseIdToken = await user.getIdToken();
   const result = await postJson(apiUrl, {
     action: "chat_firestore_link",
@@ -217,7 +250,7 @@ export async function linkRealtimeOrder({ apiUrl, orderId, chatToken }) {
     db,
     `${orderDocumentPath(linkedSeasonId, orderId)}/members/${user.uid}`,
   );
-  const memberSnapshot = await firestoreSdk.getDoc(memberRef);
+  const memberSnapshot = await (firestoreSdk.getDocFromServer || firestoreSdk.getDoc)(memberRef);
   if (!memberSnapshot.exists()) {
     const error = new Error("Firebase-доступ к заказу не создан.");
     error.code = "FIREBASE_MEMBER_NOT_CREATED";
@@ -304,6 +337,9 @@ export async function subscribeRealtimeOrder({ seasonId, orderId, viewer, onData
   let orderData = null;
   let orderFromCache = true;
   let messagesFromCache = true;
+  let readFromCache = true;
+  let orderConfirmed = false, messagesConfirmed = false, readConfirmed = false;
+  let orderPending = false, messagesPending = false, readPending = false;
   let messages = [];
   let readAt = 0;
   let lastEmittedSignature = "";
@@ -319,15 +355,21 @@ export async function subscribeRealtimeOrder({ seasonId, orderId, viewer, onData
   const loseHealth = () => {
     orderFromCache = true;
     messagesFromCache = true;
+    readFromCache = true;
     setHealth(false);
   };
   window.addEventListener?.("offline", loseHealth);
 
   const emit = () => {
     if (health.closed) return;
-    setHealth(Boolean(orderData && !orderFromCache && !messagesFromCache && navigator.onLine !== false
-      && health.uid === getFirebaseUser()?.uid));
-    if (!orderData || typeof onData !== "function") return;
+    const confirmed = Boolean(orderData && orderConfirmed && messagesConfirmed && readConfirmed &&
+      !orderFromCache && !messagesFromCache && !readFromCache && navigator.onLine !== false
+      && health.uid === getFirebaseUser()?.uid);
+    setHealth(confirmed);
+    // Pending writes are not connection loss: the optimistic UI already shows
+    // them. Wait for their server echo without launching an archive catch-up.
+    // Cached snapshots are not permission proofs or authoritative unread data.
+    if (!confirmed || orderPending || messagesPending || readPending || typeof onData !== "function") return;
     const order = orderData.order || {};
     const visibleMessages = withoutPreActivationPaymentStatuses(messages).slice()
       .sort((left, right) => (Date.parse(left.createdAt) || 0) - (Date.parse(right.createdAt) || 0));
@@ -389,20 +431,36 @@ export async function subscribeRealtimeOrder({ seasonId, orderId, viewer, onData
     loseHealth();
     if (typeof onError === "function") onError(error);
   };
+  window.TomatoEconomy?.count("firebase:chat_subscriptions", 3);
   const unsubscribers = [
     firestoreSdk.onSnapshot(orderRef, { includeMetadataChanges: true }, (snapshot) => {
-      orderData = snapshot.exists() ? snapshot.data() : null;
-      orderFromCache = snapshot.metadata.fromCache || Boolean(snapshot.metadata.hasPendingWrites);
+      orderFromCache = Boolean(snapshot.metadata.fromCache);
+      orderPending = Boolean(snapshot.metadata.hasPendingWrites);
+      if (!orderFromCache && !orderPending) {
+        orderData = snapshot.exists() ? snapshot.data() : null;
+        orderConfirmed = true;
+      }
       emit();
     }, fail),
     firestoreSdk.onSnapshot(messagesQuery, { includeMetadataChanges: true }, (snapshot) => {
-      messages = snapshot.docs.map(realtimeMessage);
-      messagesFromCache = snapshot.metadata.fromCache || Boolean(snapshot.metadata.hasPendingWrites);
+      messagesFromCache = Boolean(snapshot.metadata.fromCache);
+      messagesPending = Boolean(snapshot.metadata.hasPendingWrites);
+      if (!messagesFromCache && !messagesPending) {
+        window.TomatoEconomy?.count("firebase:message_snapshot_events");
+        window.TomatoEconomy?.count("firebase:message_doc_changes", snapshot.docChanges().length);
+        messages = snapshot.docs.map(realtimeMessage);
+        messagesConfirmed = true;
+      }
       emit();
     }, fail),
     firestoreSdk.onSnapshot(readRef, { includeMetadataChanges: true }, (snapshot) => {
-      const data = snapshot.exists() ? snapshot.data() : {};
-      readAt = Date.parse(firestoreDate(data.readAt, data.readAtIso)) || 0;
+      readFromCache = Boolean(snapshot.metadata.fromCache);
+      readPending = Boolean(snapshot.metadata.hasPendingWrites);
+      if (!readFromCache && !readPending) {
+        const data = snapshot.exists() ? snapshot.data() : {};
+        readAt = Date.parse(firestoreDate(data.readAt, data.readAtIso)) || 0;
+        readConfirmed = true;
+      }
       emit();
     }, fail),
   ];

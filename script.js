@@ -15,7 +15,29 @@ const CATALOG_VISIBLE_REFRESH_INTERVAL = 60 * 1000;
 const CATALOG_AVAILABILITY_REFRESH_INTERVAL = 60 * 1000;
 const CATALOG_REQUEST_TIMEOUT = 30 * 1000;
 const CATALOG_AVAILABILITY_REQUEST_TIMEOUT = 6500;
-const CATALOG_RESUME_REFRESH_AFTER = 0;
+// Coalesce repeated resume/pageshow signals, without changing periodic freshness.
+const CATALOG_RESUME_REFRESH_AFTER = 10000;
+const economyCounters = Object.create(null);
+const economySince = Date.now();
+window.TomatoEconomy = Object.freeze({
+  count(name, amount = 1) {
+    if (!/^[a-zA-Z0-9_:.-]{1,80}$/.test(String(name))) return;
+    if (!Number.isFinite(amount) || amount < 0) return;
+    economyCounters[name] = (economyCounters[name] || 0) + amount;
+  },
+  snapshot() { return { since: new Date(economySince).toISOString(), counters: { ...economyCounters } }; },
+});
+function countCatalogRequest(url, options) {
+  try {
+    const parsed = new URL(url, location.href);
+    if (parsed.origin !== new URL(CATALOG_API_URL).origin) return;
+    const body = typeof options?.body === "string" ? JSON.parse(options.body) : {};
+    const action = body.action || parsed.searchParams.get("action") ||
+      (parsed.searchParams.has("availability") ? "availability" : parsed.searchParams.has("phone") ? "lookup" :
+      String(options?.method || "GET").toUpperCase() === "POST" ? "order_submit" : "catalog");
+    window.TomatoEconomy.count("gas:" + action);
+  } catch { /* diagnostic never changes requests */ }
+}
 // The Apps Script stores the idempotent receipt before it starts the slower
 // chat/Firestore relay.  Stop waiting for that relay after 12 seconds and ask
 // for the same clientRequestId again: the retry returns the stored receipt and
@@ -32,6 +54,7 @@ let catalogAvailabilityRefreshInterval = CATALOG_AVAILABILITY_REFRESH_INTERVAL;
 let catalogAvailabilityRefreshTimer = null;
 let catalogFullRefreshInterval = CATALOG_VISIBLE_REFRESH_INTERVAL;
 let catalogFullRefreshTimer = null;
+let catalogFullVersion = "";
 let catalogRefreshDeferredForChat = false;
 let catalogLastLoadSource = "none";
 
@@ -484,6 +507,7 @@ function getClientLookupUrl(phone, requestTime = Date.now()) {
 }
 
 async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 12000) {
+  countCatalogRequest(url, options);
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -580,7 +604,7 @@ function writeCatalogCache(data) {
   }
 }
 
-async function loadCatalogData({ forceNetwork = false } = {}) {
+async function loadCatalogData({ forceNetwork = false, knownVersion = "" } = {}) {
   if (!forceNetwork) {
     const freshCache = readCatalogCache();
     if (freshCache) {
@@ -591,7 +615,7 @@ async function loadCatalogData({ forceNetwork = false } = {}) {
 
   try {
     const refreshUrl = forceNetwork
-      ? `${CATALOG_API_URL}?refresh=${Date.now()}`
+      ? `${CATALOG_API_URL}?refresh=${Date.now()}${knownVersion ? `&ifVersion=${encodeURIComponent(knownVersion)}` : ""}`
       : CATALOG_API_URL;
     const data = await fetchJsonWithTimeout(
       refreshUrl,
@@ -599,7 +623,12 @@ async function loadCatalogData({ forceNetwork = false } = {}) {
       CATALOG_REQUEST_TIMEOUT,
     );
     catalogLastLoadSource = "network";
-    writeCatalogCache(data);
+    if (data?.notModified === true) {
+      if (!knownVersion || data.catalogVersion !== knownVersion) throw new Error("Некорректная версия каталога");
+      const previous = readCatalogCache(true);
+      if (previous?.catalogVersion === knownVersion) writeCatalogCache(previous);
+      window.TomatoEconomy.count("catalog:unchanged");
+    } else writeCatalogCache(data);
     return data;
   } catch (error) {
     if (forceNetwork) throw error;
@@ -932,7 +961,12 @@ function normalizeCatalogAvailabilityRefreshSeconds(value, minimum = 30) {
 function scheduleCatalogAvailabilityRefresh() {
   if (catalogAvailabilityRefreshTimer !== null) clearInterval(catalogAvailabilityRefreshTimer);
   catalogAvailabilityRefreshTimer = null;
-  if (catalogAvailabilityRefreshInterval > 0) {
+  // A full refresh already contains availability. Do not schedule a second
+  // periodic GET when the full refresh is at least as frequent. Explicit
+  // cart/checkout checks stay unchanged; shorter custom intervals stay active.
+  const coveredByFull = catalogFullRefreshInterval > 0 &&
+    catalogFullRefreshInterval <= catalogAvailabilityRefreshInterval;
+  if (catalogAvailabilityRefreshInterval > 0 && !coveredByFull) {
     catalogAvailabilityRefreshTimer = setInterval(() => {
       void refreshCatalogAvailabilityInBackground();
     }, catalogAvailabilityRefreshInterval);
@@ -963,6 +997,7 @@ function configureCatalogFullRefresh(data) {
   if (seconds === null || seconds * 1000 === catalogFullRefreshInterval) return;
   catalogFullRefreshInterval = seconds * 1000;
   scheduleCatalogFullRefresh();
+  scheduleCatalogAvailabilityRefresh();
 }
 
 function deferCatalogRefreshWhileChatOpen() {
@@ -3739,7 +3774,9 @@ function openSavedOrders() {
   modal.style.display = "flex";
   modal.setAttribute("aria-hidden", "false");
   lockBody();
-  if (typeof window.refreshChatSummaries_ === "function") {
+  if (typeof window.refreshChatSummariesForView_ === "function") {
+    void window.refreshChatSummariesForView_();
+  } else if (typeof window.refreshChatSummaries_ === "function") {
     void window.refreshChatSummaries_();
   }
 }
@@ -4207,8 +4244,8 @@ loadCatalogData()
     }
     configureCatalogAvailabilityRefresh(data);
     configureCatalogFullRefresh(data);
-
     const initialSync = applyCatalogProducts(catalogProducts, { notify: true });
+    catalogFullVersion = String(data?.catalogVersion || "");
 
     if (initialSync.availableCount === 0) {
       showCatalogSeasonClosed();
@@ -4318,7 +4355,8 @@ async function refreshCatalogInBackground({ minimumAge = 0 } = {}) {
   if (catalogRefreshPromise) return catalogRefreshPromise;
 
   catalogRefreshPromise = (async () => {
-    const data = await loadCatalogData({ forceNetwork: true });
+    const data = await loadCatalogData({ forceNetwork: true,
+      knownVersion: catalogReady && !seasonClosed ? catalogFullVersion : "" });
 
     if (isSeasonClosedResponse(data)) {
       catalogReady = false;
@@ -4326,6 +4364,13 @@ async function refreshCatalogInBackground({ minimumAge = 0 } = {}) {
       return null;
     }
 
+    if (data?.notModified === true) {
+      if (!catalogReady || seasonClosed || data.catalogVersion !== catalogFullVersion) {
+        throw new Error("Снимок каталога для версии отсутствует");
+      }
+      catalogLastSuccessfulRefreshAt = Date.now();
+      return { unchanged: true };
+    }
     const nextProducts = getCatalogProductsFromResponse(data);
     if (!nextProducts) throw new Error("Сервер вернул некорректный каталог");
     configureCatalogAvailabilityRefresh(data);
@@ -4335,6 +4380,7 @@ async function refreshCatalogInBackground({ minimumAge = 0 } = {}) {
       notify: true,
       preserveViewport: true,
     });
+    catalogFullVersion = String(data?.catalogVersion || "");
 
     if (syncResult.availableCount === 0) {
       catalogReady = false;
@@ -4349,6 +4395,11 @@ async function refreshCatalogInBackground({ minimumAge = 0 } = {}) {
   })()
     .catch((error) => {
       console.warn("Фоновое обновление каталога не удалось", error);
+      if (catalogAvailabilityRefreshInterval > 0 && catalogFullRefreshInterval > 0 &&
+          catalogFullRefreshInterval <= catalogAvailabilityRefreshInterval) {
+        // Clear the full-refresh promise in finally before starting the reserve.
+        setTimeout(() => { if (!catalogRefreshPromise) void refreshCatalogAvailabilityInBackground(); }, 0);
+      }
       return null;
     })
     .finally(() => {
@@ -4986,7 +5037,7 @@ if (pendingSheetData) {
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register("./sw.js?v=140");
+    navigator.serviceWorker.register("./sw.js?v=141");
   });
 }
 
