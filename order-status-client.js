@@ -1,4 +1,4 @@
-import { initFirebase, ensureAnonymousAuth, getFirebaseUser } from "./firebase-client.js?v=20261012-sync20";
+import { initFirebase, ensureAnonymousAuth, getFirebaseUser } from "./firebase-client.js?v=20261211-chat-fallback";
 
 const STATUS_SDK_URL = "https://www.gstatic.com/firebasejs/12.17.1/firebase-firestore.js";
 const connections = new Map();
@@ -17,13 +17,13 @@ export function validateOrderStatusDocument(data, entry) {
   if (!data || data.source !== "appscript_order_status" ||
       String(data.seasonId) !== entry.seasonId || normalizedId(data.orderId) !== normalizedId(entry.orderId) ||
       String(data.generation) !== entry.stateId ||
-      !["unpaid", "debt", "paid", "issued", "deleted"].includes(data.status) ||
-      (data.status === "deleted" && data.deleted !== true) ||
+      !["unpaid", "debt", "paid", "issued"].includes(data.status) ||
       !Number.isFinite(data.sourceVersion) || data.sourceVersion <= 0) return false;
   return ["total", "prepayment", "debt"].every(field => Number.isFinite(data[field]) && data[field] >= 0);
 }
 
 async function linkStatus(apiUrl, payload) {
+  window.TomatoEconomy?.count("gas:order_status_link");
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 30000);
   try {
@@ -99,11 +99,12 @@ export async function connectOrderStatus(options) {
     const sdk = await statusSdkPromise;
     if (entry.closed || connections.get(key) !== entry) return false;
     const base = `seasons/${entry.seasonId}/orderStates/${entry.stateId}`;
-    const viewer = await sdk.getDoc(sdk.doc(db, `${base}/viewers/${user.uid}`));
+    const viewer = await (sdk.getDocFromServer || sdk.getDoc)(sdk.doc(db, `${base}/viewers/${user.uid}`));
     if (entry.closed || connections.get(key) !== entry) return false;
     if (!viewer.exists() || viewer.data().generation !== entry.stateId || viewer.data().uid !== user.uid) {
       throw new Error("Доступ к статусу не подтверждён");
     }
+    window.TomatoEconomy?.count("firebase:status_subscriptions");
     entry.unsubscribe = sdk.onSnapshot(sdk.doc(db, base), { includeMetadataChanges: true }, snapshot => {
       if (entry.closed || connections.get(key) !== entry || entry.uid !== getFirebaseUser()?.uid) return;
       // A cache hit or absent Firebase document never proves Sheets deletion.

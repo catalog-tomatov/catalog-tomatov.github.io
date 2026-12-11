@@ -7,6 +7,8 @@
   const CHAT_CONFIG_KEY = "tomatoChatSeasonConfig";
   const CHAT_POLL_FAST_INTERVAL = 3000;
   const CHAT_POLL_IDLE_INTERVAL = 15000;
+  // Temporary season rescue: Firestore can remain nominally healthy after quota exhaustion.
+  const CHAT_ARCHIVE_WATCHDOG_INTERVAL = 15000;
   const VIEW_SUMMARY_COALESCE_MS = 15000;
   const CHAT_POLL_FAST_WINDOW = 60000;
   const ORDER_STATUS_GS_FALLBACK_INTERVAL = 15000;
@@ -69,9 +71,11 @@ const CHAT_PAYMENT = {
     sendingAttachments: 0,
     shareOrderId: "",
     pollTimer: 0,
+    pollDueAt: 0,
     chatActivityAt: 0,
     chatHistoryCheckedAt: new Map(),
     chatCatchupNeeded: new Set(),
+    chatPushCatchup: null,
     lastViewSummarySuccessAt: 0,
     lastViewSummaryIdentity: "",
     sellerRevealTimer: 0,
@@ -2981,6 +2985,10 @@ async function resumeOutboxForCurrentChat() {
       }
       await showRefreshedChatIfOpen(order.orderId, payload, !cached?.messages?.length);
       if (state.current !== openingChat) return;
+      // Start receiving before a potentially slow outbox retry. Warm chats
+      // may have missed seller messages despite a nominally healthy listener.
+      if (cacheCanOpen) activateChatPolling(true);
+      else startChatPolling();
       await resumeOutboxForCurrentChat();
       if (state.current !== openingChat) return;
 
@@ -3006,7 +3014,10 @@ async function resumeOutboxForCurrentChat() {
         setChatError(error.message || "Не удалось открыть чат.");
       }
     } finally {
-      if (state.current === openingChat) showChatLoading(false);
+      if (state.current === openingChat) {
+        showChatLoading(false);
+        startChatPolling();
+      }
     }
   }
 
@@ -3734,23 +3745,38 @@ return card;
   }
 
   function startChatPolling() {
-    stopChatPolling();
-    if (!state.current?.access?.chatToken || document.hidden || elements.chatModal.hidden) return;
+    const current = state.current;
+    if (!current?.access?.chatToken || document.hidden || elements.chatModal.hidden || navigator.onLine === false) {
+      stopChatPolling();
+      return;
+    }
+    if (current.archivePollInFlight) return;
     const recentlyActive = Date.now() - state.chatActivityAt < CHAT_POLL_FAST_WINDOW;
-    const orderId = state.current.order?.orderId;
-    if (isChatRealtimeHealthy(orderId) || navigator.onLine === false) return;
-    const interval = recentlyActive ? CHAT_POLL_FAST_INTERVAL : CHAT_POLL_IDLE_INTERVAL;
-    state.pollTimer = window.setTimeout(pollCurrentChat, interval);
+    const healthy = isChatRealtimeHealthy(current.order?.orderId);
+    const interval = healthy ? CHAT_ARCHIVE_WATCHDOG_INTERVAL
+      : recentlyActive ? CHAT_POLL_FAST_INTERVAL : CHAT_POLL_IDLE_INTERVAL;
+    const due = Date.now() + interval;
+    // Typing, incoming snapshots and repeated healthy events must not postpone
+    // a scheduled archive check indefinitely. A faster fallback may advance it.
+    if (state.pollTimer && state.pollDueAt <= due) return;
+    stopChatPolling();
+    state.pollDueAt = due;
+    state.pollTimer = window.setTimeout(() => {
+      state.pollTimer = 0;
+      state.pollDueAt = 0;
+      if (state.current === current) void pollCurrentChat();
+    }, interval);
   }
 
   function activateChatPolling(refreshNow = false) {
-    const wasIdle = Date.now() - state.chatActivityAt >= CHAT_POLL_FAST_WINDOW;
     state.chatActivityAt = Date.now();
-    if (!state.current?.access?.chatToken || document.hidden || elements.chatModal.hidden) return;
-    if (refreshNow && !isChatRealtimeHealthy(state.current.order?.orderId)) {
-      stopChatPolling();
-      void pollCurrentChat();
-    } else if (wasIdle || !state.pollTimer) {
+    const current = state.current;
+    if (!current?.access?.chatToken || document.hidden || elements.chatModal.hidden || navigator.onLine === false) return;
+    const orderId = current.order?.orderId;
+    const checkedAt = state.chatHistoryCheckedAt.get(orderKey(orderId)) || 0;
+    if (refreshNow && (!isChatRealtimeHealthy(orderId) || Date.now() - checkedAt >= CHAT_ARCHIVE_WATCHDOG_INTERVAL)) {
+      void pollCurrentChat(true);
+    } else {
       startChatPolling();
     }
   }
@@ -3758,25 +3784,30 @@ return card;
   function stopChatPolling() {
     if (state.pollTimer) clearTimeout(state.pollTimer);
     state.pollTimer = 0;
+    state.pollDueAt = 0;
   }
 
   async function pollCurrentChat(forceCatchup = false) {
     if (!state.current?.access?.chatToken || document.hidden || elements.chatModal.hidden || navigator.onLine === false) return;
     const pollingChat = state.current;
+    if (pollingChat.archivePollInFlight) return;
     const orderId = pollingChat.order.orderId;
-    if (isChatRealtimeHealthy(orderId) && forceCatchup !== true) { stopChatPolling(); return; }
+    stopChatPolling();
+    pollingChat.archivePollInFlight = true;
     try {
-      state.chatHistoryCheckedAt?.set(orderKey(orderId), Date.now());
+      // Always read the confirmed Sheets archive cursor, including while the
+      // SDK reports healthy. No Push or Firestore operation is required.
+      window.TomatoEconomy?.count("gas:chat_archive_watchdog");
       const payload = await refreshChatCache(orderId, pollingChat.access);
-      if (state.current !== pollingChat) return;
+      if (state.current !== pollingChat || document.hidden || elements.chatModal.hidden) return;
       await showRefreshedChatIfOpen(orderId, payload, false);
       if (state.current !== pollingChat) return;
       state.pollFailures = 0;
-      if (forceCatchup === true && payload) state.chatCatchupNeeded.delete(orderKey(orderId));
+      if (payload) state.chatCatchupNeeded.delete(orderKey(orderId));
       setChatError("");
     } catch (error) {
-      if (forceCatchup === true) state.chatCatchupNeeded.add(orderKey(orderId));
       if (state.current !== pollingChat) return;
+      if (forceCatchup === true) state.chatCatchupNeeded.add(orderKey(orderId));
       if (error?.code === "ORDER_NOT_FOUND") {
         clearPendingFile();
         state.current = null;
@@ -3795,8 +3826,39 @@ return card;
         setChatError("Связь нестабильна. Показаны сохранённые сообщения; обновление продолжится автоматически.");
       }
     } finally {
+      pollingChat.archivePollInFlight = false;
       if (state.current === pollingChat) startChatPolling();
     }
+  }
+
+  function refreshChatFromPush(orderId, messageId) {
+    const current = state.current;
+    if (!messageId || !isChatRealtimeHealthy(orderId)) {
+      activateChatPolling(true);
+      return;
+    }
+    const alreadyReceived = (id) => current.payload?.messages?.some((message) =>
+      message.messageId === id && !message.delivery);
+    if (alreadyReceived(messageId)) return;
+    const pending = state.chatPushCatchup;
+    if (pending?.chat === current) {
+      pending.ids.add(messageId);
+      return;
+    }
+    if (pending) clearTimeout(pending.timer);
+    const batch = { chat: current, ids: new Set([messageId]), timer: 0 };
+    state.chatPushCatchup = batch;
+    // Allow ordinary realtime delivery to arrive first. Only an observed
+    // missing message triggers one archive read for this batch.
+    batch.timer = window.setTimeout(() => {
+      state.chatPushCatchup = null;
+      if (state.current !== current || [...batch.ids].every(alreadyReceived)) return;
+      if (document.hidden || navigator.onLine === false) {
+        state.chatCatchupNeeded.add(orderKey(orderId));
+        return;
+      }
+      void pollCurrentChat(true);
+    }, 1800);
   }
 
   function clearPendingFile() {
@@ -4285,6 +4347,8 @@ function queuedDelivery(request) {
             createdAt: request.createdAt,
           });
         } catch (realtimeError) {
+          state.realtimeReady.delete(orderKey(orderId));
+          if (state.current === current) startChatPolling();
           console.warn("Мгновенная отправка недоступна, использован серверный канал", realtimeError);
         }
       }
@@ -4782,7 +4846,8 @@ function queuedDelivery(request) {
     if (payload.type !== "catalog-chat-message") return;
     applyPushedOrderFacts(orderId,payload.order,payload.revision);
     if (state.current && normalizeOrderId(state.current.order?.orderId) === orderId) {
-      activateChatPolling(true);
+      if (payload.order) activateChatPolling(true);
+      else refreshChatFromPush(orderId, String(payload.messageId || ""));
     } else {
       void refreshChatSummaries();
     }
@@ -4794,7 +4859,6 @@ function queuedDelivery(request) {
       if (state.current && !elements.chatModal.hidden) {
         const key = orderKey(state.current.order.orderId);
         if (state.chatCatchupNeeded.has(key) && isChatRealtimeHealthy(state.current.order.orderId)) {
-          state.chatCatchupNeeded.delete(key);
           void pollCurrentChat(true);
         } else activateChatPolling(true);
       }
@@ -4811,8 +4875,8 @@ function queuedDelivery(request) {
       state.chatActivityAt = Date.now();
       startChatPolling();
     } else {
-      stopChatPolling();
-      if (!document.hidden && state.chatCatchupNeeded.delete(key)) void pollCurrentChat(true);
+      if (!document.hidden && state.chatCatchupNeeded.has(key)) void pollCurrentChat(true);
+      else startChatPolling();
     }
   });
   window.addEventListener("offline", () => {
