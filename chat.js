@@ -9,8 +9,7 @@
   const CHAT_POLL_IDLE_INTERVAL = 15000;
   const CHAT_POLL_CONNECTED_INTERVAL = 300000;
   const CHAT_POLL_FAST_WINDOW = 60000;
-  const ORDER_STATUS_GS_INTERVAL = 300000;
-  const ORDER_STATUS_GS_FALLBACK_INTERVAL = 5000;
+  const ORDER_STATUS_GS_FALLBACK_INTERVAL = 15000;
   const CHAT_PUSH_SNOOZE_KEY = "tomatoChatPushSnoozedUntil";
   const CHAT_PUSH_SNOOZE_MS = 7 * 24 * 60 * 60 * 1000;
   const CUSTOMER_PUSH_API_BASE = "https://pult-sezona.asahi-higashi.chatgpt.site/api/push/customer";
@@ -1572,7 +1571,6 @@ async function removeOutboxRequest(
     }
 
     if (!state.config.seasonClosed) {
-      void refreshOrderPresence(true);
       const summariesPromise = refreshChatSummaries();
       if (!requestedOrder) await summariesPromise;
       else void summariesPromise;
@@ -1583,17 +1581,10 @@ async function removeOutboxRequest(
     }
   }
 
-  // Independent of Firestore, chat access, history and the heavy summaries promise.
-  let presenceCheckPromise = null;
-  let presenceCheckAt = -Infinity;
-  const ORDER_PRESENCE_INTERVAL = 15000;
-
-  function refreshOrderPresence(force = false) {
-    if (document.hidden || navigator.onLine === false || !state.initialized ||
-        !state.config?.seasonId || state.config.seasonClosed || !savedOrders.length) return;
-    if (presenceCheckPromise || Date.now() - presenceCheckAt < ORDER_PRESENCE_INTERVAL) return;
-    const seasonId = String(state.config.seasonId);
-    if (!force && savedOrders.every(order => window.tomatoOrderStatus?.isHealthy(seasonId, order.orderId))) return;
+  // The same guarded deletion proof as v1.3. No cache miss or network error
+  // is a deletion signal. A failed combined request can still use the old
+  // lightweight endpoint once, rather than losing the independent reserve.
+  function capturePresenceGuards(seasonId) {
     const guards = new Map();
     for (const order of savedOrders.slice(0, SAVED_ORDERS_LIMIT)) {
       const id = normalizeOrderId(order.orderId);
@@ -1601,38 +1592,38 @@ async function removeOutboxRequest(
       guards.set(id, { order, identity: savedDeletionIdentity(order),
         reset: state.orderResetVersions.get(orderKey(id, seasonId)) || 0 });
     }
-    if (!guards.size) return;
-    presenceCheckAt = Date.now();
-    const work = (async () => {
-      try {
-        const result = await apiPost({ action: "order_presence_check", seasonId,
-          orderIds: [...guards.keys()] }, 12000);
-        if (result?.success !== true || result.source !== "sheets_order_presence_v1" ||
-            String(result.seasonId) !== seasonId || String(state.config?.seasonId) !== seasonId ||
-            state.config?.seasonClosed || !Array.isArray(result.results) || result.results.length !== guards.size) return;
-        const confirmed = new Map();
-        for (const item of result.results) {
-          const id = normalizeOrderId(item?.orderId);
-          if (!guards.has(id) || confirmed.has(id) || typeof item.missing !== "boolean") return;
-          confirmed.set(id, item.missing);
-        }
-        for (const [id, guard] of guards) {
-          if (confirmed.get(id) !== true) continue;
-          const current = findSavedOrder(id);
-          if (!current || current !== guard.order || savedDeletionIdentity(current) !== guard.identity ||
-              (state.orderResetVersions.get(orderKey(id, seasonId)) || 0) !== guard.reset) continue;
-          // Invalidate stale full summaries; payment-only revisions do not veto
-          // a fresh authoritative absence check for the same incarnation.
-          state.summaryRefreshSequence += 1;
-          await forgetDeletedSavedOrder(current, seasonId);
-        }
-      } catch (error) {
-        console.warn("Сверка наличия заказов временно недоступна", error);
-      }
-    })();
-    presenceCheckPromise = work;
-    void work.finally(() => { if (presenceCheckPromise === work) presenceCheckPromise = null; });
-    return work;
+    return guards;
+  }
+
+  async function applyOrderPresenceResult(result, guards, seasonId) {
+    if (result?.success !== true || result.source !== "sheets_order_presence_v1" ||
+        String(result.seasonId) !== seasonId || String(state.config?.seasonId) !== seasonId ||
+        state.config?.seasonClosed || !Array.isArray(result.results) || result.results.length !== guards.size) return;
+    const confirmed = new Map();
+    for (const item of result.results) {
+      const id = normalizeOrderId(item?.orderId);
+      if (!guards.has(id) || confirmed.has(id) || typeof item.missing !== "boolean") return;
+      confirmed.set(id, item.missing);
+    }
+    for (const [id, guard] of guards) {
+      if (confirmed.get(id) !== true) continue;
+      const current = findSavedOrder(id);
+      if (!current || current !== guard.order || savedDeletionIdentity(current) !== guard.identity ||
+          (state.orderResetVersions.get(orderKey(id, seasonId)) || 0) !== guard.reset) continue;
+      await forgetDeletedSavedOrder(current, seasonId);
+    }
+  }
+
+  async function emergencyOrderPresence(guards, seasonId) {
+    if (document.hidden || navigator.onLine === false || !guards.size ||
+        String(state.config?.seasonId) !== seasonId || state.config?.seasonClosed) return;
+    try {
+      const result = await apiPost({ action: "order_presence_check", seasonId,
+        orderIds: [...guards.keys()] }, 12000);
+      await applyOrderPresenceResult(result, guards, seasonId);
+    } catch (error) {
+      console.warn("Резервная сверка заказов временно недоступна", error);
+    }
   }
 
   async function refreshChatSummaries() {
@@ -1738,32 +1729,6 @@ async function removeOutboxRequest(
       order?.submissionId || "", latestSubmissionId(order)]);
   }
 
-  function deletionVersions(orderId, key) {
-    return JSON.stringify([state.orderResetVersions.get(key) || 0,
-      state.orderStatusSourceVersions.get(key) || 0,
-      state.authoritativeOrderVersions.get(orderId) || 0,
-      state.firestoreStatusVersions.get(orderId) || 0]);
-  }
-
-  // A Sheets response can contain successes and failures for different orders.
-  // An unrelated realtime callback must not discard a confirmed missing order.
-  // Conversely, never delete after that order has changed or on an ambiguous reply.
-  async function applyConfirmedMissingOrders(result, requested, seasonId) {
-    if (result?.success !== true || !seasonId || String(result.seasonId) !== String(seasonId) ||
-        state.config?.seasonId !== seasonId || !Array.isArray(result.summaries) ||
-        !Array.isArray(result.summaryFailures)) return;
-    for (const [id, guard] of requested) {
-      const failures = result.summaryFailures.filter(f => normalizeOrderId(f?.orderId) === id);
-      if (failures.length !== 1 || failures[0].code !== "ORDER_NOT_FOUND" ||
-          result.summaries.some(item => normalizeOrderId(item?.order?.orderId) === id ||
-            normalizeOrderId(item?.summary?.orderId) === id)) continue;
-      const order = findSavedOrder(id);
-      if (!order || order !== guard.order || savedDeletionIdentity(order) !== guard.identity ||
-          deletionVersions(id, orderKey(id, seasonId)) !== guard.versions) continue;
-      await forgetDeletedSavedOrder(order, seasonId);
-    }
-  }
-
   async function preserveOrMarkUnavailableSummary(order, forceUnavailable = false) {
     const orderId = normalizeOrderId(order?.orderId);
     if (!orderId) return;
@@ -1808,35 +1773,61 @@ async function removeOutboxRequest(
       return;
     }
     const entries = [];
-    const requestSeason = state.config.seasonId;
-    const requestedDeletionGuards = new Map();
+    const requestSeason = String(state.config.seasonId);
+    const presenceGuards = capturePresenceGuards(requestSeason);
     const requestedIdentities = new Map();
     const requestedAccessVersions = new Map();
     const savedIdentity = (order) => JSON.stringify([order?.submissionId || "", order?.createdAt || "", order?.phone || ""]);
-    for (const order of savedOrders.slice(0, SAVED_ORDERS_LIMIT)) {
-      requestedIdentities.set(normalizeOrderId(order.orderId), savedIdentity(order));
-      const access = await getAccess(order.orderId);
-      requestedAccessVersions.set(normalizeOrderId(order.orderId),
-        state.orderResetVersions?.get(orderKey(order.orderId)) || 0);
-      const requestedId = normalizeOrderId(order.orderId);
-      if (requestedId && findSavedOrder(requestedId) === order &&
-          (!order.seasonId || String(order.seasonId) === String(requestSeason))) {
-        requestedDeletionGuards.set(requestedId, { order, identity: savedDeletionIdentity(order),
-          versions: deletionVersions(requestedId, orderKey(requestedId, requestSeason)) });
-      }
-      entries.push({
-        orderId: order.orderId,
-        phone: order.phone,
-        chatToken: access?.chatToken || "",
-        includeChatMetadata: !state.realtimeReady?.has(orderKey(order.orderId)),
-      });
-    }
+    // IndexedDB must not block the Sheets-only deletion reserve. Read all
+    // access tokens in parallel, and omit only the unavailable summary entry
+    // if local storage is hanging. Presence still covers every captured order.
+    await Promise.all([...presenceGuards].map(async ([id, guard]) => {
+      let timer;
+      try {
+        const access = await Promise.race([
+          getAccess(guard.order.orderId),
+          new Promise((_, reject) => { timer = window.setTimeout(() => reject(new Error("Access read timeout")), 2000); }),
+        ]);
+        if (String(state.config?.seasonId) !== requestSeason || findSavedOrder(id) !== guard.order ||
+            savedDeletionIdentity(guard.order) !== guard.identity ||
+            (state.orderResetVersions.get(orderKey(id, requestSeason)) || 0) !== guard.reset) return;
+        requestedIdentities.set(id, savedIdentity(guard.order));
+        requestedAccessVersions.set(id, guard.reset);
+        entries.push({
+          orderId: guard.order.orderId,
+          phone: guard.order.phone,
+          chatToken: access?.chatToken || "",
+          includeChatMetadata: !state.realtimeReady?.has(orderKey(id, requestSeason)),
+        });
+      } catch (error) {
+        // Missing access is not a deletion proof; the next normal refresh can
+        // retrieve full status without risking the independent presence check.
+      } finally { if (timer) window.clearTimeout(timer); }
+    }));
 
     try {
-      const result = await apiPost({ action: "chat_summaries", orders: entries, orderFactsOnly: true }, 30000);
-      // Handle explicit per-order deletions even if another order updated the
-      // global summary sequence. Each deletion has its own identity/version guard.
-      await applyConfirmedMissingOrders(result, requestedDeletionGuards, requestSeason);
+      if (!presenceGuards.size || String(state.config?.seasonId) !== requestSeason) return;
+      let combined;
+      try {
+        combined = await apiPost({ action: "order_sync_check", seasonId: requestSeason,
+          orderIds: [...presenceGuards.keys()], orders: entries, orderFactsOnly: true }, 30000);
+        if (combined.source !== "sheets_order_sync_v2") throw new Error("Неизвестный ответ сверки");
+      } catch (error) {
+        // A transport timeout can prevent even a valid header result from
+        // reaching the browser. Preserve the known-working v1.3 reserve.
+        await emergencyOrderPresence(presenceGuards, requestSeason);
+        throw error;
+      }
+      const result = combined.summary;
+      const positive = new Set((Array.isArray(result?.summaries) ? result.summaries : [])
+        .flatMap(item => [normalizeOrderId(item?.order?.orderId), normalizeOrderId(item?.summary?.orderId)])
+        .filter(Boolean));
+      const contradictory = Array.isArray(combined.presence?.results) &&
+        combined.presence.results.some(item => item?.missing === true && positive.has(normalizeOrderId(item.orderId)));
+      if (!contradictory) await applyOrderPresenceResult(combined.presence, presenceGuards, requestSeason);
+      if (result?.success !== true) throw new Error(result?.error || "Сводки временно недоступны");
+      // Only the independent header result can delete a local order. A
+      // malformed header, access rejection or contradictory summary is not proof.
       if (refreshSequence !== state.summaryRefreshSequence ||
           state.config?.seasonId !== requestSeason || String(result.seasonId) !== String(requestSeason)) return;
       const returnedSummaries = Array.isArray(result?.summaries) ? result.summaries : [];
@@ -1845,7 +1836,8 @@ async function removeOutboxRequest(
         .map((entry) => normalizeOrderId(entry.orderId)));
       returnedSummaries.forEach((item) => {
         const key = normalizeOrderId(item.order?.orderId || item.summary?.orderId);
-        if (!key) return;
+        if (!key || !findSavedOrder(key) || findSavedOrder(key) !== presenceGuards.get(key)?.order ||
+            requestedIdentities.get(key) !== savedIdentity(findSavedOrder(key))) return;
         returnedOrderIds.add(key);
         if (tokenOrderIds.has(key) && item.summary?.isActive === true) {
           rememberChatAccessVerified(key);
@@ -1876,7 +1868,10 @@ async function removeOutboxRequest(
       });
       await Promise.all(returnedSummaries.map(async (item) => {
         const itemOrderId = item.order?.orderId || item.summary?.orderId;
+        const key = normalizeOrderId(itemOrderId);
+        if (!returnedOrderIds.has(key) || findSavedOrder(key) !== presenceGuards.get(key)?.order) return;
         const cached = await readCachedChat(itemOrderId);
+        if (findSavedOrder(key) !== presenceGuards.get(key)?.order) return;
         await cacheChat(itemOrderId, {
           ...(cached || {}),
           order: item.order || cached?.order,
@@ -1982,11 +1977,10 @@ async function removeOutboxRequest(
     void ensureOrderStatusRealtime(saved, { createdAt: "" }, seasonId);
   }
 
-  function orderStatusGsInterval() {
+  function allOrderStatusesHealthy() {
     const bridge = window.tomatoOrderStatus;
-    return savedOrders.length && savedOrders.every(order =>
-      bridge?.isHealthy(state.config?.seasonId || "", order.orderId))
-      ? ORDER_STATUS_GS_INTERVAL : ORDER_STATUS_GS_FALLBACK_INTERVAL;
+    return savedOrders.length > 0 && savedOrders.every(order =>
+      bridge?.isHealthy(state.config?.seasonId || "", order.orderId));
   }
 
   async function ensureOrderStatusRealtime(saved, confirmedOrder, seasonId, access = null) {
@@ -4715,12 +4709,10 @@ function queuedDelivery(request) {
     }
   });
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) void refreshOrderPresence(true);
     if (document.hidden) stopChatPolling();
-    else if (state.current && !elements.chatModal.hidden) {
-      activateChatPolling(true);
-    } else {
+    else {
       void refreshChatSummaries();
+      if (state.current && !elements.chatModal.hidden) activateChatPolling(true);
     }
   });
 
@@ -4735,14 +4727,23 @@ function queuedDelivery(request) {
     startChatPolling();
   });
 
-  window.addEventListener("online", () => { void refreshOrderPresence(true); });
+  window.addEventListener("online", () => { if (!document.hidden) void refreshChatSummaries(); });
 
-  // A five-minute Sheets watchdog after server-confirmed order status.
-  // Cached/missing/failed realtime retains the existing five-second fallback.
+  // Only unhealthy realtime needs periodic Sheets fallback. The interval
+  // is a local scheduler tick, not an HTTP request; healthy/hidden tabs skip it.
+  let ranStatusFallback = false;
   window.setInterval(() => {
-    if (document.hidden || state.config?.seasonClosed || !savedOrders.length) return;
-    void refreshOrderPresence();
-    if (Date.now() - state.lastStatusSummaryAt < orderStatusGsInterval()) return;
+    if (document.hidden || navigator.onLine === false || !state.initialized ||
+        state.config?.seasonClosed || !savedOrders.length || state.summariesRefreshPromise) return;
+    if (allOrderStatusesHealthy()) {
+      if (ranStatusFallback) {
+        ranStatusFallback = false;
+        void refreshChatSummaries();
+      }
+      return;
+    }
+    if (Date.now() - state.lastStatusSummaryAt < ORDER_STATUS_GS_FALLBACK_INTERVAL) return;
+    ranStatusFallback = true;
     void refreshChatSummaries();
   }, 5000);
 
@@ -4751,10 +4752,7 @@ function queuedDelivery(request) {
   window.openOrderShareChooser_ = openOrderShareChooser;
   window.createInfoRestoreCard_ = createInfoRestoreCard;
   window.openOrderChat_ = openOrderChat;
-  window.refreshChatSummaries_ = () => {
-    void refreshOrderPresence(true);
-    return refreshChatSummaries();
-  };
+  window.refreshChatSummaries_ = () => refreshChatSummaries();
   window.initializeSubmittedOrderStatus_ = initializeSubmittedOrderStatus;
 
   void initializeOrderChatClient();
